@@ -1,6 +1,6 @@
 """Stock Intelligence Terminal • tablet-friendly end-of-day price check.
 
-Install as the repository's root app.py. This uses the original services,
+Install the whole upgrade over version 1.1. This uses the original services,
 screeners and requirements. No order endpoint, account or API key is needed.
 """
 from datetime import datetime, time, timedelta
@@ -23,6 +23,7 @@ from services.news import get_news
 IST = ZoneInfo("Asia/Kolkata")
 DEMO = "Demo data (works immediately)"
 YAHOO = "Yahoo Finance prototype data"
+MARKET = "Market scanner · 7 rules"
 UNIVERSE = Path(__file__).parent / "data" / "universe.csv"
 # Exchange security codes and vendor tickers can differ.
 BSE_NAMES = {"500325": "RELIANCE", "532454": "BHARTIARTL"}
@@ -205,13 +206,14 @@ def headlines(name):
     return get_news(name)
 
 
-def research(result, demo):
+def research(result, demo, custom=False):
     # Rows are keyed by venue too, so TCS on BSE never opens TCS on NSE.
     selected = st.selectbox("Open stock research", result.ticker.tolist())
     row = result[result.ticker == selected].iloc[0]
     st.subheader(f"{row['name']} · {row['exchange']}")
     st.write(row["matched_screeners"])
-    st.caption("These are three example rules. The 20D breakout label means within 1.5% of the 20-session high.")
+    if not custom:
+        st.caption("These are three example rules. The 20D breakout label means within 1.5% of the 20-session high.")
     plan = build_trade_plan(row)
     with st.expander("Illustrative trade plan"):
         st.caption("Calculated from the displayed close and volatility. These levels are untested. "
@@ -250,18 +252,26 @@ def research(result, demo):
 def main():
     st.set_page_config(page_title="Stock Intelligence Terminal", page_icon="📈", layout="wide")
     st.title("Stock Intelligence Terminal")
-    st.caption("NSE + BSE  /  Cash equities  /  End-of-day research  ·  Version 1.1")
+    st.caption("NSE + BSE  /  Cash equities  /  End-of-day research  ·  Version 1.2")
     with st.sidebar:
         st.header("Controls")
-        mode = st.selectbox("Data mode", [DEMO, YAHOO])
+        mode = st.selectbox("Data mode", [DEMO, YAHOO, MARKET])
         exchanges = st.multiselect("Exchanges", ["NSE", "BSE"], default=["NSE", "BSE"])
+        if mode == MARKET:
+            from services.market_panel import panel
+            st.caption("Personal research · Angel One orders disabled")
         extra_bse = False
         if mode == YAHOO and "BSE" in exchanges:
             extra_bse = st.checkbox("Include TCS on BSE as a data check", value=True)
         price = st.number_input("Minimum price (₹)", min_value=0.0, value=20.0, step=5.0)
         volume = st.number_input("Minimum average daily volume", min_value=0, value=50000, step=10000)
-        run = st.button("🔍 Run stock scan", type="primary", disabled=not exchanges)
-        st.caption("Three example screeners · Angel One orders disabled")
+        if mode != MARKET:
+            run = st.button("🔍 Run stock scan", type="primary", disabled=not exchanges)
+            st.caption("Three example screeners · Angel One orders disabled")
+    if mode == MARKET:
+        st.session_state.pop("checked_scan", None)
+        panel(exchanges, price, volume, datetime.now(IST), session_limit, clean_bars, indicators, research)
+        return
     demo = mode == DEMO
     if demo:
         st.warning("Demo mode · Synthetic prices and scores. Do not trade on these results.")
