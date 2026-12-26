@@ -1,0 +1,33 @@
+
+name: Extract project ZIP
+
+on:
+  push:
+    paths:
+      - stock_intelligence_terminal_mvp.zip
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract project
+        run: |
+          unzip -o stock_intelligence_terminal_mvp.zip -d extracted
+          cp -a extracted/stock_intelligence_terminal/. .
+          rm -rf extracted __pycache__
+          find . -type d -name __pycache__ -prune -exec rm -rf {} +
+
+      - name: Commit project files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rm -f stock_intelligence_terminal_mvp.zip
+          git add -A
+          git commit -m "Add stock intelligence project"
+          git push
