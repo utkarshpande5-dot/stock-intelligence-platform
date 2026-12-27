@@ -10,7 +10,8 @@ import app
 from cryptography.fernet import InvalidToken
 from screeners.personal import NAMES
 from services.market_scan import SAMPLE, directory, check, choose_list, load_facts, rank
-from services.saved_scan import publish
+from services.saved_scan import publish, FILE, unpack
+from services.context import sectors, confirm_shortlists
 from screeners.swing import StrategyBook
 
 
@@ -33,7 +34,7 @@ def select(master, scope, selected):
 
 
 def build(now, scheduled, scope, master, selected="", facts=None, *,
-          checker=check, deadline=None, pause=0.35, reader=None):
+          checker=check, deadline=None, pause=0.35, reader=None, sector_data=None, prior=None):
     name,watch = select(master,scope,selected)
     if not watch:
         raise ValueError("No listings")
@@ -80,7 +81,7 @@ def build(now, scheduled, scope, master, selected="", facts=None, *,
     if (now.date()-datetime.fromisoformat(session).date()).days>4:
         blockers.append("The report is more than four calendar days old.")
     try:
-        strategies=book.finish(session,blockers)
+        strategies=book.finish(session,blockers,sector_data,prior)
         json.dumps(strategies,allow_nan=False)
     except Exception as exc:
         strategies=dict(message="Strategy research unavailable. The seven-rule report is still usable.",
@@ -125,11 +126,23 @@ def run():
             return 0
     master=directory(now.date())
     facts=load_facts(os.environ.pop("SCAN_FACTS","").encode("utf-8"))
+    prior=None
+    if FILE.is_file():
+        previous=unpack(FILE.read_bytes(),password)
+        if previous.get('scope_id')==scope:
+            from screeners.competition import reference_rule
+            prior=reference_rule(previous)
+        del previous
     report=build(now,scheduled,scope,master,os.environ.pop("SCAN_TICKERS",""),facts,
-                 deadline=time.monotonic()+285*60)
+                 deadline=time.monotonic()+285*60,sector_data=sectors(),prior=prior)
     if not report:
         print("No new session confirmed. Prior report retained.")
         return 0
+    # Intraday review is a bounded annotation and cannot affect model selection.
+    if report['strategies'].get('market') and len(report['rows'])==report['requested']:
+        confirm_shortlists(report['strategies'],time.monotonic()+90)
+    if prior and not report['strategies'].get('replay'):
+        report['strategies']['replay']=prior
     if not publish(report,password):
         print("A newer or more complete report already exists. It has been retained.")
         return 0

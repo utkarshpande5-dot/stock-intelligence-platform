@@ -6,6 +6,7 @@ The common eligibility filter and paper plan are independent of the 7 screeners.
 from datetime import date, timedelta
 import numpy as np
 import pandas as pd
+from services import context
 
 # Edit these for future reports. Each stored report carries its own settings.
 CONFIG = dict(lookback=20, volume_multiple=1.5, close_strength=75.0,
@@ -55,7 +56,7 @@ def levels(entry, atr, cfg):
     return entry-distance, entry + cfg['reward']*risk + costs, risk
 
 
-def outcomes(bars, atr, indices, cfg):
+def outcomes(bars, atr, indices, cfg, fills=None):
     """One result per signal. NaN means unfilled, truncated or bad data.
 
     Use the whole horizon for cutoff decisions, even when the exit was early.
@@ -84,6 +85,11 @@ def outcomes(bars, atr, indices, cfg):
         price = np.where(down,np.minimum(op,stop),np.where(up,target,c[k]))
         loc = which[exit_now]
         result[loc] = ((price[exit_now]-entry[exit_now]*(1+cfg['cost']))/risk[exit_now])
+        if fills is not None:
+            fills['bar'][loc]=k[exit_now]
+            fills['exit'][loc]=price[exit_now]
+            fills['gap'][loc]=(op<stop)[exit_now]
+            fills['both'][loc]=((lo<=stop)&(hi>=target)&(op>stop)&(op<target))[exit_now]
         reason[loc] = np.where(down[exit_now],1,np.where(up[exit_now],2,3))
         alive &= ~exit_now
     return result,reason
@@ -112,12 +118,12 @@ def stats(frame):
                 timed=int(frame.exit_code.eq(3).sum()))
 
 
-def assess(training, test, current, middle, cfg, blockers):
+def assess(training, test, current, middle, cfg, blockers, *, fields=None, reference=None, ledger=None):
     """Fit one shallow regression tree. Choose its best leaf on training only."""
     from sklearn.tree import DecisionTreeRegressor
-    features=list(FEATURES)
+    features=list(fields or FEATURES)
     fit=spaced(training,cfg['hold'])
-    base=spaced(test,cfg['hold'])
+    base=spaced(test if reference is None else reference,cfg['hold'])
     result=dict(baseline=stats(base), training=stats(fit), checks=list(blockers),
                 conditions=[], picks=[], status='Withheld', test=stats(test.iloc[:0]))
     if len(fit)<300 or fit.security.nunique()<5 or fit.day.nunique()<60:
@@ -148,6 +154,8 @@ def assess(training, test, current, middle, cfg, blockers):
         return frame.loc[model.apply(frame[features].to_numpy(dtype=np.float32))==leaf]
     result['learned']=stats(matched(fit))
     picked=spaced(matched(test),cfg['hold'])
+    if ledger is not None:
+        ledger.append(picked)
     summary=result['test']=stats(picked)
     halves = result['halves']=[stats(picked[picked.day<middle]),stats(picked[picked.day>=middle])]
     if result['learned']['mean']<=0:
@@ -170,7 +178,8 @@ def shortlist(frame):
     # Independent venue signals. Prefer NSE for an ISIN when both passed.
     frame=frame.sort_values(['isin','exchange'],ascending=[True,False]).drop_duplicates('isin')
     frame=frame.sort_values(['volume_ratio','ticker'],ascending=[False,True])
-    return frame.drop(columns=['isin','fixed']).to_dict('records')
+    out=frame.drop(columns=['isin','fixed'])
+    return out.astype(object).where(pd.notna(out),None).to_dict('records')
 
 
 def partitions(frame, day, cfg):
@@ -188,6 +197,7 @@ class StrategyBook:
         self.price,self.volume=price,volume
         self.series={}
         self.latest=[]
+        self.context=[]
         self.errors=0
         self.processed=0
 
@@ -203,7 +213,10 @@ class StrategyBook:
 
     def _collect(self,item,bars):
         cfg=self.cfg
-        m=measures(bars,cfg)
+        m=measures(bars,cfg).join(context.features(bars))
+        summary=context.snapshot(item,bars,m)
+        if summary is not None:
+            self.context.append(summary)
         valid=((np.arange(len(m))>=199)&(bars.Close>=self.price)&(m.average_volume>=self.volume)
                &(bars.Close>m.slow)&(m.atr>0)&(bars.Close>m.atr*(cfg['stop_atr']+cfg['max_gap_atr']))
                & np.isfinite(m[list(FEATURES)]).all(axis=1))
@@ -214,16 +227,43 @@ class StrategyBook:
             last.update(day=bars.index[-1].date().isoformat(),close=float(bars.Close.iloc[-1]),
                         fixed=bool(fixed.iloc[-1]),atr=float(m.atr.iloc[-1]),
                         previous_high=float(m.previous_high.iloc[-1]),
-                        **{k:float(m[k].iloc[-1]) for k in FEATURES})
+                        **{k:(float(m[k].iloc[-1]) if np.isfinite(m[k].iloc[-1]) else None)
+                           for k in [*FEATURES,'week_gap','week_slope','flow','day_gap','day_spread','one_day']})
         sid=item['isin']
         # Only one venue per ISIN contributes historical observations. No pooling.
         if sid not in self.series or item['exchange']=='NSE':
             i=np.flatnonzero(valid.to_numpy())
-            net,exit_code=outcomes(bars,m.atr,i,cfg)
+            fills={k:np.zeros(len(i),dtype=t) for k,t in
+                   [('bar','int32'),('exit','float64'),('gap',bool),('both',bool)]}
+            net,exit_code=outcomes(bars,m.atr,i,cfg,fills)
             keep=np.isfinite(net)
             j=i[keep]
             if len(j):
-                x=m.iloc[j][list(FEATURES)].astype('float32').reset_index(drop=True)
+                extra=['week_gap','week_slope','flow','day_gap','day_spread','one_day']
+                x=m.iloc[j][[*FEATURES,*extra]].astype('float32').reset_index(drop=True)
+                k=fills['bar'][keep]
+                entry=bars.Open.to_numpy()[j+1]
+                stop,target,risk=levels(entry,m.atr.to_numpy()[j],cfg)
+                x['ticker']=item['ticker']
+                x['entered']=bars.index[j+1].date
+                x['exited']=bars.index[k].date
+                x['entry']=entry
+                x['stop']=stop
+                x['target']=target
+                x['exit_price']=fills['exit'][keep]
+                x['gap']=fills['gap'][keep]
+                x['both']=fills['both'][keep]
+                x['risk']=risk
+                x['previous']=bars.Close.to_numpy()[k-1]
+                x['open_exit']=bars.Open.to_numpy()[k]
+                x['calendar_gap']=(bars.index[k]-bars.index[k-1]).days
+                for col,flag in [('Stock Splits','split'),('Dividends','dividend')]:
+                    if col in bars:
+                        occurrences=bars[col].fillna(0).ne(0).cumsum().to_numpy()
+                        x[flag]=occurrences[k]>occurrences[j]
+                    else:
+                        x[flag]=False
+                x['actions_known']='Stock Splits' in bars and 'Dividends' in bars
                 x['security']=sid
                 x['bar']=j.astype('int32')
                 x['day']=bars.index[j].date
@@ -235,13 +275,14 @@ class StrategyBook:
         if last is not None:
             self.latest.append(last)
 
-    def finish(self,session,blockers):
+    def finish(self,session,blockers,sector_data=None,prior=None):
         cfg=self.cfg
         day=date.fromisoformat(session)
         today=pd.DataFrame([x for x in self.latest if x['day']==session])
         setup=shortlist(today[today.fixed]) if not today.empty else []
         data=dict(config=cfg,processed=self.processed,errors=self.errors,eligible=len(today),
                   fixed=setup,universe=len(self.series))
+        data['market']=context.market(self.context,session,sector_data,limited=bool(blockers or self.errors))
         if not self.series:
             data['message']='No completed examples with a valid next open are available yet.'
             return data
@@ -255,5 +296,7 @@ class StrategyBook:
             reasons.append('Some strategy calculations failed.')
         if today.empty:
             reasons.append('No eligible listings in the current session.')
-        data['ai']=assess(training,test,today,boundary+timedelta(days=cfg['test_days']//2),cfg,reasons)
+        from screeners.competition import compete
+        del training
+        data.update(compete(frame,test,today,boundary,day,cfg,reasons,prior))
         return data

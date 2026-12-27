@@ -91,7 +91,7 @@ def load_facts(contents):
 def daily(ticker, cutoff):
     import yfinance as yf
     frame = yf.Ticker(ticker).history(period="5y", interval="1d", auto_adjust=False,
-                                      actions=False, timeout=10)
+                                      actions=True, timeout=10)
     if frame is None or frame.empty:
         raise ValueError("Empty price history")
     return frame

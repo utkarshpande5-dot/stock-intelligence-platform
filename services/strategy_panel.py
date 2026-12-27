@@ -3,11 +3,8 @@ from datetime import date, timedelta
 from urllib.parse import quote
 import pandas as pd
 import streamlit as st
-from screeners.swing import FEATURES, levels
-
-
-def describe(path):
-    return [f"{FEATURES.get(name,name)} {op} {value:.4f}" for name,op,value in path]
+from screeners.swing import levels
+from services.research_views import describe, contest, confirmation, context_view, trade_view
 
 
 def _summary(s):
@@ -41,7 +38,7 @@ def _plan(cfg):
                "Actual fills and charges can differ. A gap can lose more than 1 R.")
 
 
-def _watch(rows,cfg,conditions):
+def _watch(rows,cfg,conditions,market=None):
     st.markdown("#### Paper watchlist")
     if not rows:
         st.info("No eligible listing met all the conditions for this session.")
@@ -59,11 +56,27 @@ def _watch(rows,cfg,conditions):
     if df.empty:
         st.info("Try a different exchange or clear the search.")
         return
+    if market:
+        hourly=market.get("hourly",{})
+        context={r['ticker']:r for r in market['stocks']}
+        def signal(ticker):
+            item=context.get(ticker,{})
+            dirs=[item.get('weekly'),item.get('daily'),hourly.get(ticker,{}).get('direction')]
+            if not dirs[-1]: return "Unchecked"
+            if None in dirs or 'Unknown' in dirs: return 'Unknown'
+            return 'Bullish' if all(d=='Bullish' for d in dirs) else 'Other'
+        df['agreement']=df.ticker.map(signal)
+        st.caption("The W / D / H column uses stored weekly, daily and hourly readings. "
+                   "Bullish means all three agree. An on-demand check appears below the table.")
     view=df[['ticker','close','volume_ratio','atr','previous_high','name']].copy()
     view.columns=['Listing','Close (₹)','Volume ×','ATR (₹)','Prior high (₹)','Company']
+    if market:
+        view.insert(1,"W / D / H",df.agreement)
     st.dataframe(view.round(2),hide_index=True)
     symbol=st.selectbox("Inspect a setup",df.ticker.tolist())
     r=df[df.ticker.eq(symbol)].iloc[0]
+    if market:
+        confirmation(market,symbol)
     with st.container(border=True):
         st.write(f"{r['name']} · {r.exchange}")
         if conditions:
@@ -101,6 +114,14 @@ def show(doc,mode):
         if lab.get('error'):
             st.caption("Calculation error · "+lab['error'])
         return
+    if mode in ("Market & sectors","Trade history"):
+        if mode=="Market & sectors" and lab.get("market"):
+            context_view(lab["market"])
+        elif mode=="Trade history" and lab.get("ledgers"):
+            trade_view(lab)
+        else:
+            st.info("This report has no Version 1.5 data for this page. Check the next after-close report.")
+        return
     cfg=lab['config']
     ai_view=mode=="AI strategy lab"
     st.caption("Cash equities · Long only · End of day · Research only · No orders")
@@ -119,6 +140,10 @@ def show(doc,mode):
         ai=lab.get("ai")
         if not ai:
             return
+        if lab.get("competition"):
+            contest(lab)
+        else:
+            st.info("This report uses the earlier single model. The next 1.5 scan will compare four strategies.")
         st.markdown("#### Learned entry rule")
         st.caption("Each successful scan refits a small regression tree on earlier data. "
                    "The tree chooses which indicators to use and where to split them. "
@@ -150,13 +175,18 @@ def show(doc,mode):
         with st.expander("Paper entry and exits"):
             _plan(cfg)
         if not ai['checks']:
-            _watch(ai['picks'],cfg,ai['conditions'])
+            _watch(ai['picks'],cfg,ai['conditions'],lab.get('market'))
         with st.expander("Rule history"):
             history=lab.get("history",[])
             if history:
                 st.caption("Up to 20 saved session and scope combinations. The version changes when the "
                            "learned conditions or strategy settings change. Results are historical simulations.")
-                st.dataframe(pd.DataFrame([{"Session":h['session'],"Scope":h["scope"],"Version":h['version'],
+                if st.checkbox("Only show rules that passed for paper research"):
+                    history=[h for h in history if h["status"]=="Paper research"]
+                if not history:
+                    st.caption("No saved rule passed these checks yet.")
+                else:
+                    st.dataframe(pd.DataFrame([{"Session":h['session'],"Family":h.get('family','Original'),"Scope":h["scope"],"Version":h['version'],
                     "Status":h["status"],"Setups":h["signals"],"Trades":h["trades"],"Mean R":h["mean"],
                     "Rule":" AND ".join(describe(h["rules"])) or "No rule"} for h in history]),hide_index=True)
             else:
@@ -174,7 +204,7 @@ def show(doc,mode):
             _summary(lab['fixed_test'])
             if lab['fixed_test']['trades']<40:
                 st.caption("Small sample. Treat this test as exploratory.")
-        _watch(lab['fixed'],cfg,[])
+        _watch(lab['fixed'],cfg,[],lab.get('market'))
     st.caption("Backtests are hypothetical. They do not measure future returns or portfolio performance.")
     with st.expander("Data limitations and simulation details"):
         st.write("Historical data come from the current directory. Missing and delisted shares, "

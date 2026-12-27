@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 
 FILE = Path(__file__).resolve().parent.parent / "data" / "latest.scan"
 VERSION = b"SIT1"
-MAX_BYTES = 18_000_000
+MAX_BYTES = 64_000_000
 
 
 def cipher(password, salt):
@@ -58,10 +58,10 @@ def track_versions(report, prior):
         return
     rules=model["conditions"]
     previous=[r for r in history if (r["session"],r["scope"])!=(report["session"],report["scope_id"])]
-    settings=[report["scope_id"],lab["config"],rules]
+    settings=[report["scope_id"],lab["config"],model.get("family","Original"),rules]
     version=sha256(json.dumps(settings,sort_keys=True).encode()).hexdigest()[:10]
     current=dict(session=report["session"],scope=report["scope_id"],version=version,
-                 status=model["status"],mean=model["test"]["mean"],trades=model["test"]["trades"],
+                 family=model.get("family","Original"),status=model["status"],mean=model["test"]["mean"],trades=model["test"]["trades"],
                  rules=rules,signals=len(model["picks"]))
     lab["history"]=[current,*previous][:20]
 
@@ -93,12 +93,14 @@ def panel(research, now, mode="Daily report"):
     st.caption("NSE + BSE · Cash equities · Scheduled for weekdays at 5:37 pm IST")
     state = st.session_state
     if not FILE.exists():
+        state.pop("last_hour_check",None)
         state.pop("unlocked_scan",None)
         st.info("No saved scan yet. Add the SCAN_PASSWORD secret in GitHub, install the After close workflow, then run it once from Actions.")
         return
     blob = FILE.read_bytes()
     version = sha256(blob).hexdigest()
     if state.get("unlocked_scan",(None,))[0] != version:
+        state.pop("last_hour_check",None)
         state.pop("unlocked_scan",None)
         with st.form("open_scan",clear_on_submit=True):
             secret = st.text_input("Report password",type="password",max_chars=256,
@@ -115,6 +117,7 @@ def panel(research, now, mode="Daily report"):
         st.rerun()
     doc = state["unlocked_scan"][1]
     if st.button("Lock report"):
+        state.pop("last_hour_check",None)
         state.pop("unlocked_scan",None)
         st.rerun()
     day = date.fromisoformat(doc["session"])
