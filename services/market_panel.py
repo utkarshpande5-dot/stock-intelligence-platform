@@ -46,7 +46,38 @@ def _options():
     return enabled, extra, upload, custom
 
 
-def _results(rows, enabled, research):
+def _coverage(audit,checked,enabled,price,volume):
+    """Exclusive pre-screen reasons. One screened listing may lack several inputs."""
+    excluded=audit.loc[~checked].copy()
+    reason=excluded.status.copy()
+    missing=excluded.session.fillna("").eq("")
+    reason.loc[missing]="No session returned"
+    filtered=excluded.status.eq("Below price or volume filter")
+    if filtered.any() and {"close","avg_volume"}.issubset(excluded):
+        low=excluded.close.lt(price)
+        thin=excluded.avg_volume.lt(volume)
+        reason.loc[filtered & low & thin]="Below price and volume minimums"
+        reason.loc[filtered & low & ~thin]="Below minimum price"
+        reason.loc[filtered & ~low & thin]="Below minimum volume"
+    rows=[]
+    def add(group, label, items):
+        rows.append({"Group":group,"Reason":label,"Total":len(items),
+                     "NSE":int(items.exchange.eq("NSE").sum()),"BSE":int(items.exchange.eq("BSE").sum())})
+    add("Overview","Attempted",audit)
+    add("Overview","Excluded",excluded)
+    add("Overview","Screened",audit.loc[checked])
+    add("Overview","All rules resolved",audit.loc[checked & audit.evaluated.eq(len(enabled))])
+    add("Overview","Incomplete",audit.loc[checked & audit.evaluated.lt(len(enabled))])
+    for label,items in excluded.groupby(reason):
+        add("Exclusions",label,items)
+    for name in enabled:
+        unknown=checked & ~audit[name].isin(["Match","No"])
+        for label,items in audit.loc[unknown].groupby(name,dropna=False):
+            add("Inputs",f"{name} · {label}",items)
+    return pd.DataFrame(rows)
+
+
+def _results(rows, enabled, research, price=20., volume=50_000):
     audit, winners = rank(rows, enabled)
     checked = audit.status.isin(["Matched","No rule matched","Some inputs missing"])
     unresolved = audit.status.eq("Some inputs missing").sum()
@@ -57,10 +88,30 @@ def _results(rows, enabled, research):
     st.caption(f"Latest loaded session {max(audit.session) or 'unavailable'} · "
                f"{len(audit)-int(checked.sum())} excluded before screening. "
                "Incomplete checks count listings with at least one unresolved rule.")
+    with st.expander("Scan coverage"):
+        summary=_coverage(audit,checked,enabled,price,volume)
+        for group,title in [("Overview","Listings by exchange"),("Exclusions","Why listings were excluded"),
+                            ("Inputs","What the rules need")]:
+            part=summary[summary.Group.eq(group)].drop(columns="Group")
+            if not part.empty:
+                st.markdown("**"+title+"**")
+                if group=="Inputs":
+                    st.caption("One listing can lack several inputs. These counts may overlap.")
+                st.table(part.rename(columns={"Reason":"Category"}).set_index("Category"))
+        st.caption("FII and EPS need dated supplementary data. Short histories cannot supply longer windows. "
+                   "Rows without a session are already included in exclusions.")
+        st.download_button("Save coverage summary",summary.to_csv(index=False).encode("utf-8-sig"),
+                           "coverage_summary.csv","text/csv")
     if not winners.empty:
         st.subheader("Ranked shortlist")
         st.caption("One row per ISIN. Ranking uses matches, then resolved rules, then NSE on a tie. "
                    "The two exchanges never share a match count.")
+        min_matches=st.selectbox("Minimum rule matches",list(range(1,len(enabled)+1)))
+        complete=st.checkbox("Hide shortlist rows with unresolved rules")
+        winners=winners[winners["count"]>=min_matches]
+        if complete:
+            winners=winners[winners.evaluated.eq(len(enabled))]
+        st.caption(f"{len(winners):,} shortlisted securities shown. Filters apply after ranking.")
         view = winners[["ticker","count","evaluated","close","matched_screeners"]].copy()
         view.columns = ["Listing","Matches","Resolved","Close (₹)","Rules"]
         st.dataframe(view, hide_index=True, column_config={"Close (₹)":st.column_config.NumberColumn(format="%.2f")})
@@ -184,4 +235,4 @@ def panel(exchanges, price, volume, now, session_limit, clean_bars, indicators, 
         st.caption("Use Scan next batch to extend the ranking. A session reset or a change of filters clears it. "
                    "Export your checks before closing the tab.")
     if rows:
-        _results(rows,enabled,research)
+        _results(rows,enabled,research,price,volume)

@@ -1,6 +1,6 @@
 """Stock Intelligence Terminal • tablet-friendly end-of-day price check.
 
-Install the whole upgrade over version 1.2. This uses the original services,
+Install the strategy upgrade over version 1.3. This uses the original services,
 screeners and requirements. No order endpoint, account or API key is needed.
 """
 from datetime import datetime, time, timedelta
@@ -25,6 +25,8 @@ DEMO = "Demo data (works immediately)"
 YAHOO = "Yahoo Finance prototype data"
 MARKET = "Market scanner · 7 rules"
 SAVED = "Daily report"
+SWING = "Swing strategy"
+LAB = "AI strategy lab"
 UNIVERSE = Path(__file__).parent / "data" / "universe.csv"
 # Exchange security codes and vendor tickers can differ.
 BSE_NAMES = {"500325": "RELIANCE", "532454": "BHARTIARTL"}
@@ -80,14 +82,15 @@ def clean_bars(raw, cutoff):
                 break
     if not frame.columns.is_unique:
         raise ValueError("Ambiguous price columns")
-    frame = frame[["High", "Low", "Close", "Volume"]].apply(pd.to_numeric, errors="coerce")
+    required = ["High", "Low", "Close", "Volume"]
+    frame = frame[required + (["Open"] if "Open" in frame else [])].apply(pd.to_numeric, errors="coerce")
     dates = pd.to_datetime(frame.index, errors="coerce")
     if dates.tz is not None:
         dates = dates.tz_convert(IST).tz_localize(None)
     frame.index = dates.normalize()
     frame = frame[frame.index <= pd.Timestamp(cutoff)].sort_index()
     frame = frame[~frame.index.duplicated(keep="last")]
-    good = (np.isfinite(frame).all(axis=1) & (frame.Low > 0)
+    good = (np.isfinite(frame[required]).all(axis=1) & (frame.Low > 0)
             & (frame.Volume > 0) & frame.Close.between(frame.Low, frame.High))
     return frame.loc[good]
 
@@ -253,13 +256,13 @@ def research(result, demo, custom=False):
 def main():
     st.set_page_config(page_title="Stock Intelligence Terminal", page_icon="📈", layout="wide")
     st.title("Stock Intelligence Terminal")
-    st.caption("NSE + BSE  /  Cash equities  /  End-of-day research  ·  Version 1.3")
+    st.caption("NSE + BSE  /  Cash equities  /  End-of-day research  ·  Version 1.4")
     st.sidebar.header("Controls")
-    mode = st.sidebar.selectbox("Data mode", [DEMO, YAHOO, MARKET, SAVED])
-    if mode == SAVED:
+    mode = st.sidebar.selectbox("Data mode", [DEMO, YAHOO, MARKET, SAVED, SWING, LAB])
+    if mode in (SAVED, SWING, LAB):
         from services.saved_scan import panel
         st.sidebar.caption("Read-only · Angel One orders disabled")
-        panel(research, datetime.now(IST))
+        panel(research, datetime.now(IST), mode)
         return
     st.session_state.pop("unlocked_scan", None)
     with st.sidebar:

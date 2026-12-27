@@ -11,6 +11,7 @@ from cryptography.fernet import InvalidToken
 from screeners.personal import NAMES
 from services.market_scan import SAMPLE, directory, check, choose_list, load_facts, rank
 from services.saved_scan import publish
+from screeners.swing import StrategyBook
 
 
 def select(master, scope, selected):
@@ -32,7 +33,7 @@ def select(master, scope, selected):
 
 
 def build(now, scheduled, scope, master, selected="", facts=None, *,
-          checker=check, deadline=None, pause=0.35):
+          checker=check, deadline=None, pause=0.35, reader=None):
     name,watch = select(master,scope,selected)
     if not watch:
         raise ValueError("No listings")
@@ -41,11 +42,16 @@ def build(now, scheduled, scope, master, selected="", facts=None, *,
         return None
     price,volume = 20.0,50000
     out,stop,failures=[], "", 0
+    book=StrategyBook(price,volume)
+    extra={"recorder":book.record} if checker is check else {}
+    if reader is not None:
+        extra["reader"]=reader
+        extra["supplement"]=False
     for item in watch:
         if deadline is not None and time.monotonic()>=deadline:
             stop="Time budget reached. The remaining listings were not attempted."
             break
-        record=checker(item,now.date(),cutoff,price,volume,facts or {},NAMES,app.clean_bars,app.indicators)
+        record=checker(item,now.date(),cutoff,price,volume,facts or {},NAMES,app.clean_bars,app.indicators,**extra)
         out.append(record)
         failures=0 if record["session"] else failures+1
         if "RateLimit" in record["status"] or failures>=8:
@@ -66,7 +72,21 @@ def build(now, scheduled, scope, master, selected="", facts=None, *,
     if missing:
         stop=(stop + f" {missing} attempted listings returned no session.").strip()
     clean=json.loads(pd.DataFrame(out).to_json(orient="records", double_precision=10))
-    return dict(format=1, session=session, started=now.strftime("%d %b %Y · %H:%M IST"),
+    blockers=[]
+    if len(out)<len(watch):
+        blockers.append("The scanner stopped before it attempted every requested listing.")
+    if missing*10>len(out):
+        blockers.append("Over 10% of attempted listings returned no session.")
+    if (now.date()-datetime.fromisoformat(session).date()).days>4:
+        blockers.append("The report is more than four calendar days old.")
+    try:
+        strategies=book.finish(session,blockers)
+        json.dumps(strategies,allow_nan=False)
+    except Exception as exc:
+        strategies=dict(message="Strategy research unavailable. The seven-rule report is still usable.",
+                        error=type(exc).__name__)
+        print("Strategy research did not finish. See the report for details.")
+    return dict(format=1, strategies=strategies, session=session, started=now.strftime("%d %b %Y · %H:%M IST"),
                 trigger="Scheduled" if scheduled else "Manual test", scope=name,
                 scope_id=scope, price=price, volume=volume, rules=NAMES,
                 rows=clean, requested=len(watch), screenable=screened, reason=stop)

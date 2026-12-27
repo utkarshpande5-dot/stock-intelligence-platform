@@ -46,7 +46,28 @@ def unpack(blob, password):
     return result
 
 
+def track_versions(report, prior):
+    """Store only the last 20 distinct session summaries in the encrypted report."""
+    lab=report.get("strategies",{})
+    if not lab:
+        return
+    history=(prior or {}).get("strategies",{}).get("history",[])
+    model=lab.get("ai")
+    if not model:
+        lab["history"]=history
+        return
+    rules=model["conditions"]
+    previous=[r for r in history if (r["session"],r["scope"])!=(report["session"],report["scope_id"])]
+    settings=[report["scope_id"],lab["config"],rules]
+    version=sha256(json.dumps(settings,sort_keys=True).encode()).hexdigest()[:10]
+    current=dict(session=report["session"],scope=report["scope_id"],version=version,
+                 status=model["status"],mean=model["test"]["mean"],trades=model["test"]["trades"],
+                 rules=rules,signals=len(model["picks"]))
+    lab["history"]=[current,*previous][:20]
+
+
 def publish(report, password, path=FILE):
+    prior=None
     if path.exists():
         prior = unpack(path.read_bytes(), password)
         if prior["session"] > report["session"]:
@@ -54,6 +75,7 @@ def publish(report, password, path=FILE):
         if (prior["session"] == report["session"] and prior["scope_id"] == report["scope_id"]
                 and prior["screenable"] > report["screenable"]):
             return False
+    track_versions(report,prior)
     blob = pack(report,password)
     if unpack(blob,password) != report:
         raise RuntimeError("Report validation failed.")
@@ -64,10 +86,10 @@ def publish(report, password, path=FILE):
     return True
 
 
-def panel(research, now):
+def panel(research, now, mode="Daily report"):
     import streamlit as st
     from services.market_panel import _results
-    st.subheader("Daily report")
+    st.subheader(mode)
     st.caption("NSE + BSE · Cash equities · Scheduled for weekdays at 5:37 pm IST")
     state = st.session_state
     if not FILE.exists():
@@ -107,6 +129,10 @@ def panel(research, now):
     st.progress(attempts/doc["requested"],text=f"{attempts:,} / {doc['requested']:,} listings attempted")
     if doc["scope"]=="Starter check":
         st.info("The starter list checks ten listings. Market-wide scanning is a separate setting.")
+    if mode != "Daily report":
+        from services.strategy_panel import show
+        show(doc, mode)
+        return
     st.caption("These are local interpretations of the seven rules. Missing FII or EPS values cannot confirm a match. "
                "The on-demand news and external charts below may be newer than this report.")
-    _results(doc["rows"],doc["rules"],research)
+    _results(doc["rows"],doc["rules"],research,doc["price"],doc["volume"])

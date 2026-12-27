@@ -123,7 +123,7 @@ def cap_snapshot(ticker, day):
 
 
 def check(item, today, cutoff, min_price, min_volume, facts, enabled, clean, indicators,
-          reader=daily, supplement=True):
+          reader=daily, supplement=True, recorder=None):
     row = dict(item, session="", days=0, close=None, status="No price history",
                count=0, evaluated=0, matched_screeners="", detail="", sources="")
     try:
@@ -136,6 +136,8 @@ def check(item, today, cutoff, min_price, min_volume, facts, enabled, clean, ind
             return row
         day = bars.index[-1].date()
         row.update(days=len(bars), session=day.isoformat(), close=float(bars.Close.iloc[-1]))
+        if recorder is not None:
+            recorder(item,bars)
         if (today-day).days > 4:
             row["status"] = "Stale data"
             return row

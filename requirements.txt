@@ -5,3 +5,5 @@ yfinance>=0.2.40
 feedparser>=6.0
 requests>=2.31
 cryptography>=44
+
+scikit-learn>=1.5,<2
