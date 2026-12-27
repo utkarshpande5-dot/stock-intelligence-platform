@@ -1,6 +1,6 @@
 """Stock Intelligence Terminal • tablet-friendly end-of-day price check.
 
-Install the whole upgrade over version 1.1. This uses the original services,
+Install the whole upgrade over version 1.2. This uses the original services,
 screeners and requirements. No order endpoint, account or API key is needed.
 """
 from datetime import datetime, time, timedelta
@@ -24,6 +24,7 @@ IST = ZoneInfo("Asia/Kolkata")
 DEMO = "Demo data (works immediately)"
 YAHOO = "Yahoo Finance prototype data"
 MARKET = "Market scanner · 7 rules"
+SAVED = "Daily report"
 UNIVERSE = Path(__file__).parent / "data" / "universe.csv"
 # Exchange security codes and vendor tickers can differ.
 BSE_NAMES = {"500325": "RELIANCE", "532454": "BHARTIARTL"}
@@ -252,10 +253,16 @@ def research(result, demo, custom=False):
 def main():
     st.set_page_config(page_title="Stock Intelligence Terminal", page_icon="📈", layout="wide")
     st.title("Stock Intelligence Terminal")
-    st.caption("NSE + BSE  /  Cash equities  /  End-of-day research  ·  Version 1.2")
+    st.caption("NSE + BSE  /  Cash equities  /  End-of-day research  ·  Version 1.3")
+    st.sidebar.header("Controls")
+    mode = st.sidebar.selectbox("Data mode", [DEMO, YAHOO, MARKET, SAVED])
+    if mode == SAVED:
+        from services.saved_scan import panel
+        st.sidebar.caption("Read-only · Angel One orders disabled")
+        panel(research, datetime.now(IST))
+        return
+    st.session_state.pop("unlocked_scan", None)
     with st.sidebar:
-        st.header("Controls")
-        mode = st.selectbox("Data mode", [DEMO, YAHOO, MARKET])
         exchanges = st.multiselect("Exchanges", ["NSE", "BSE"], default=["NSE", "BSE"])
         if mode == MARKET:
             from services.market_panel import panel

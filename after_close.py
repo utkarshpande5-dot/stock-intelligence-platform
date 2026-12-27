@@ -1,0 +1,131 @@
+"""Run in GitHub Actions. No order, AI, news or broker calls are used."""
+from datetime import datetime
+import json
+import os
+import sys
+import time
+
+import pandas as pd
+import app
+from cryptography.fernet import InvalidToken
+from screeners.personal import NAMES
+from services.market_scan import SAMPLE, directory, check, choose_list, load_facts, rank
+from services.saved_scan import publish
+
+
+def select(master, scope, selected):
+    venues = ["NSE","BSE"]
+    if scope == "starter":
+        watch = choose_list(master,venues,"Starter check",[],False)
+        if {w["ticker"] for w in watch} != set(SAMPLE):
+            raise ValueError("Starter listing unavailable.")
+        return "Starter check",watch
+    if scope == "directory":
+        return "Cash equity directory", choose_list(master,venues,"Cash equity directory",[],False)
+    if scope != "watchlist":
+        raise ValueError("Unknown scope.")
+    requested = {token.strip().upper() for token in selected.split(",") if token.strip()}
+    watch = choose_list(master,venues,"Select listings",requested,False)
+    if not watch or requested != {x["ticker"] for x in watch}:
+        raise ValueError("Watchlist missing from directory.")
+    return "Personal watchlist",watch
+
+
+def build(now, scheduled, scope, master, selected="", facts=None, *,
+          checker=check, deadline=None, pause=0.35):
+    name,watch = select(master,scope,selected)
+    if not watch:
+        raise ValueError("No listings")
+    cutoff = app.session_limit(now)
+    if scheduled and cutoff != now.date():
+        return None
+    price,volume = 20.0,50000
+    out,stop,failures=[], "", 0
+    for item in watch:
+        if deadline is not None and time.monotonic()>=deadline:
+            stop="Time budget reached. The remaining listings were not attempted."
+            break
+        record=checker(item,now.date(),cutoff,price,volume,facts or {},NAMES,app.clean_bars,app.indicators)
+        out.append(record)
+        failures=0 if record["session"] else failures+1
+        if "RateLimit" in record["status"] or failures>=8:
+            stop="The provider limited downloads or returned too many consecutive errors."
+            break
+        if pause and len(out)<len(watch):
+            time.sleep(pause)
+    if not out or not any(r["session"] for r in out):
+        raise RuntimeError("No usable provider response.")
+    session=max(r["session"] for r in out)
+    if scheduled and session!=now.date().isoformat():
+        return None
+    audit,_=rank(out,NAMES)
+    screened=int(audit.status.isin(["Matched","No rule matched","Some inputs missing"]).sum())
+    if not screened and not any(r["status"] == "Below price or volume filter" and r["session"]==session for r in out):
+        raise RuntimeError("No usable current history.")
+    missing=sum(not r["session"] for r in out)
+    if missing:
+        stop=(stop + f" {missing} attempted listings returned no session.").strip()
+    clean=json.loads(pd.DataFrame(out).to_json(orient="records", double_precision=10))
+    return dict(format=1, session=session, started=now.strftime("%d %b %Y · %H:%M IST"),
+                trigger="Scheduled" if scheduled else "Manual test", scope=name,
+                scope_id=scope, price=price, volume=volume, rules=NAMES,
+                rows=clean, requested=len(watch), screenable=screened, reason=stop)
+
+
+def run():
+    password=os.environ.pop("SCAN_PASSWORD","")
+    if len(password.strip())<20 or len(password)>256:
+        print("Add a separate SCAN_PASSWORD Actions secret of 20 to 256 characters.")
+        return 1
+    event=os.environ.get("GITHUB_EVENT_NAME","workflow_dispatch")
+    scheduled=event=="schedule"
+    scope=os.environ.get("SCAN_SCOPE","").strip().lower() or "starter"
+    choice=os.environ.get("MANUAL_SCOPE","").strip().lower()
+    if not scheduled and choice and choice!="configured":
+        scope=choice
+    if scope not in ("starter","watchlist","directory"):
+        print("Choose starter, watchlist or directory for SCAN_SCOPE.")
+        return 1
+    now=datetime.now(app.IST)
+    # The scheduled run checks one reference price first on non-trading days.
+    # A single stale reference cannot be proof of an exchange holiday.
+    if scheduled and scope=="directory":
+        from services.market_scan import daily
+        fresh=False
+        for ref in ("TCS.NS","ICICIBANK.NS","TCS.BO"):
+            try:
+                d=app.clean_bars(daily(ref,app.session_limit(now)),app.session_limit(now))
+                if not d.empty and d.index[-1].date()==now.date():
+                    fresh=True
+                    break
+            except Exception:
+                pass
+        if not fresh:
+            print("No current reference session confirmed. Prior report retained.")
+            return 0
+    master=directory(now.date())
+    facts=load_facts(os.environ.pop("SCAN_FACTS","").encode("utf-8"))
+    report=build(now,scheduled,scope,master,os.environ.pop("SCAN_TICKERS",""),facts,
+                 deadline=time.monotonic()+285*60)
+    if not report:
+        print("No new session confirmed. Prior report retained.")
+        return 0
+    if not publish(report,password):
+        print("A newer or more complete report already exists. It has been retained.")
+        return 0
+    print("Encrypted report verified." + (" Partial coverage. Open the report for details." if report["reason"] else ""))
+    return 0
+
+
+if __name__=="__main__":
+    try:
+        sys.exit(run())
+    except InvalidToken:
+        print("Saved report could not be opened. Restore its original SCAN_PASSWORD before retrying.")
+        sys.exit(1)
+    except ValueError:
+        print("Invalid configuration or unexpected directory. Check scope, ticker suffixes and optional facts.")
+        sys.exit(1)
+    except Exception:
+        print("Scan could not complete. Check data availability and the job setup. Earlier report retained.")
+        sys.exit(1)
