@@ -114,6 +114,18 @@ def show(doc,mode):
         if lab.get('error'):
             st.caption("Calculation error · "+lab['error'])
         return
+    if 'events' not in lab:
+        st.warning("Legacy report. A Bhagyanagar India trade spanning 8 Oct 2026 may omit the Tieramet entitlement. "
+                   "Run After close on Version 1.6 to refresh the study.")
+    elif lab['events'] and mode in ('AI strategy lab','Trade history','Swing strategy'):
+        with st.expander('Corporate action review · separate price histories'):
+            st.write("A new share entitlement makes an unadjusted comparison misleading. "
+                     "The model separates history at verified demergers. Any ten-bar window crossing "
+                     "the boundary is excluded and indicators restart. Genuine unmarked gaps remain.")
+            for event in lab['events']:
+                st.write(f"{event['ticker']} · {event['date']} · {event['name']}")
+            st.markdown("[Issuer filing]("+lab['events'][0]['url']+")")
+            st.caption("Coverage is limited to events in the local register. Older stored summaries keep their original figures.")
     if mode in ("Market & sectors","Trade history"):
         if mode=="Market & sectors" and lab.get("market"):
             context_view(lab["market"])

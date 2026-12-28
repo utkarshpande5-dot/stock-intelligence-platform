@@ -1,4 +1,4 @@
-"""Run in GitHub Actions. No order, AI, news or broker calls are used."""
+"""Run in GitHub Actions. No order, hosted AI, news or broker calls are used."""
 from datetime import datetime
 import json
 import os
@@ -13,6 +13,8 @@ from services.market_scan import SAMPLE, directory, check, choose_list, load_fac
 from services.saved_scan import publish, FILE, unpack
 from services.context import sectors, confirm_shortlists
 from screeners.swing import StrategyBook
+from services import fund_data
+from screeners.fund_swing import FundBook
 
 
 def select(master, scope, selected):
@@ -34,7 +36,7 @@ def select(master, scope, selected):
 
 
 def build(now, scheduled, scope, master, selected="", facts=None, *,
-          checker=check, deadline=None, pause=0.35, reader=None, sector_data=None, prior=None):
+          checker=check, deadline=None, pause=0.35, reader=None, sector_data=None, prior=None, fund_feed=None, forward=None):
     name,watch = select(master,scope,selected)
     if not watch:
         raise ValueError("No listings")
@@ -44,7 +46,15 @@ def build(now, scheduled, scope, master, selected="", facts=None, *,
     price,volume = 20.0,50000
     out,stop,failures=[], "", 0
     book=StrategyBook(price,volume)
-    extra={"recorder":book.record} if checker is check else {}
+    funds=FundBook(fund_feed) if fund_feed else None
+    if funds:
+        funds.ids.update(x['isin'] for r in (forward or []) for x in r['signals']
+                         if x['state'] in ('Awaiting open','Awaiting full window','Missing open'))
+    def observe(item,bars):
+        book.record(item,bars)
+        if funds:
+            funds.record(item,bars)
+    extra={"recorder":observe} if checker is check else {}
     if reader is not None:
         extra["reader"]=reader
         extra["supplement"]=False
@@ -87,7 +97,27 @@ def build(now, scheduled, scope, master, selected="", facts=None, *,
         strategies=dict(message="Strategy research unavailable. The seven-rule report is still usable.",
                         error=type(exc).__name__)
         print("Strategy research did not finish. See the report for details.")
-    return dict(format=1, strategies=strategies, session=session, started=now.strftime("%d %b %Y · %H:%M IST"),
+    research=dict(error="Fund disclosures unavailable for this scan. No signals inferred from older data.")
+    if funds:
+        try:
+            result=funds.finish(session,blockers)
+            delayed=funds.finish(session,blockers,delay=30)
+            result['lag30']=delayed['metrics']
+            result['lag30stress']=delayed['stress']
+            result['lag30controls']=delayed['controls']
+            json.dumps(result,allow_nan=False)
+            research=result
+        except Exception as exc:
+            print("Fund comparison unavailable. The rest of the report remains accessible.")
+            research=dict(error="Fund research could not complete. "+type(exc).__name__)
+    from screeners.fund_swing import update_forward
+    try:
+        record=update_forward(forward,scope,session,now,research,funds)
+        json.dumps(record,allow_nan=False)
+    except Exception:
+        record=forward or []
+        research['forward_warning']=True
+    return dict(format=1, strategies=strategies, fund=research,forward=record, session=session, started=now.strftime("%d %b %Y · %H:%M IST"),
                 trigger="Scheduled" if scheduled else "Manual test", scope=name,
                 scope_id=scope, price=price, volume=volume, rules=NAMES,
                 rows=clean, requested=len(watch), screenable=screened, reason=stop)
@@ -127,14 +157,21 @@ def run():
     master=directory(now.date())
     facts=load_facts(os.environ.pop("SCAN_FACTS","").encode("utf-8"))
     prior=None
+    forward=[]
     if FILE.is_file():
         previous=unpack(FILE.read_bytes(),password)
+        forward=previous.get('forward',[])
         if previous.get('scope_id')==scope:
             from screeners.competition import reference_rule
             prior=reference_rule(previous)
         del previous
+    try:
+        feed=fund_data.fetch()
+    except Exception:
+        feed=None
+        print("Monthly holdings unavailable. Continuing the original price scan.")
     report=build(now,scheduled,scope,master,os.environ.pop("SCAN_TICKERS",""),facts,
-                 deadline=time.monotonic()+285*60,sector_data=sectors(),prior=prior)
+                 deadline=time.monotonic()+285*60,sector_data=sectors(),prior=prior,fund_feed=feed,forward=forward)
     if not report:
         print("No new session confirmed. Prior report retained.")
         return 0

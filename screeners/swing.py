@@ -7,6 +7,7 @@ from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 from services import context
+from screeners.events import split_history
 
 # Edit these for future reports. Each stored report carries its own settings.
 CONFIG = dict(lookback=20, volume_multiple=1.5, close_strength=75.0,
@@ -200,29 +201,35 @@ class StrategyBook:
         self.context=[]
         self.errors=0
         self.processed=0
+        self.actions=[]
 
     def record(self,item,bars):
         if len(bars)<200:
             return
         try:
-            self._collect(item,bars)
+            parts,event=split_history(item,bars)
+            if event:
+                self.actions.append(event)
+            for index,(offset,part) in enumerate(parts):
+                if len(part)>=200:
+                    self._collect(item,part,offset,index==len(parts)-1)
             self.processed+=1
         except Exception:
             # Isolate failures from the original daily scan. The UI reports the count.
             self.errors+=1
 
-    def _collect(self,item,bars):
+    def _collect(self,item,bars,offset=0,current=True):
         cfg=self.cfg
         m=measures(bars,cfg).join(context.features(bars))
         summary=context.snapshot(item,bars,m)
-        if summary is not None:
+        if current and summary is not None:
             self.context.append(summary)
         valid=((np.arange(len(m))>=199)&(bars.Close>=self.price)&(m.average_volume>=self.volume)
                &(bars.Close>m.slow)&(m.atr>0)&(bars.Close>m.atr*(cfg['stop_atr']+cfg['max_gap_atr']))
                & np.isfinite(m[list(FEATURES)]).all(axis=1))
         fixed=fixed_rule(m,cfg)
         last=None
-        if bool(valid.iloc[-1]):
+        if current and bool(valid.iloc[-1]):
             last={k:item[k] for k in ['isin','ticker','symbol','exchange','name']}
             last.update(day=bars.index[-1].date().isoformat(),close=float(bars.Close.iloc[-1]),
                         fixed=bool(fixed.iloc[-1]),atr=float(m.atr.iloc[-1]),
@@ -265,12 +272,14 @@ class StrategyBook:
                         x[flag]=False
                 x['actions_known']='Stock Splits' in bars and 'Dividends' in bars
                 x['security']=sid
-                x['bar']=j.astype('int32')
+                x['bar']=(j+offset).astype('int32')
                 x['day']=bars.index[j].date
                 x['end']=bars.index[j+cfg['hold']].date
                 x['net']=net[keep]
                 x['exit_code']=exit_code[keep]
                 x['fixed']=fixed.iloc[j].to_numpy()
+                if offset and sid in self.series and self.series[sid].ticker.iat[0]==item['ticker']:
+                    x=pd.concat([self.series[sid],x],ignore_index=True)
                 self.series[sid]=x
         if last is not None:
             self.latest.append(last)
@@ -281,7 +290,7 @@ class StrategyBook:
         today=pd.DataFrame([x for x in self.latest if x['day']==session])
         setup=shortlist(today[today.fixed]) if not today.empty else []
         data=dict(config=cfg,processed=self.processed,errors=self.errors,eligible=len(today),
-                  fixed=setup,universe=len(self.series))
+                  fixed=setup,universe=len(self.series),events=self.actions)
         data['market']=context.market(self.context,session,sector_data,limited=bool(blockers or self.errors))
         if not self.series:
             data['message']='No completed examples with a valid next open are available yet.'

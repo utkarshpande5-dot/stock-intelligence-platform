@@ -132,6 +132,10 @@ def panel(research, now, mode="Daily report"):
     st.progress(attempts/doc["requested"],text=f"{attempts:,} / {doc['requested']:,} listings attempted")
     if doc["scope"]=="Starter check":
         st.info("The starter list checks ten listings. Market-wide scanning is a separate setting.")
+    if mode == "Fund accumulation":
+        from services.fund_panel import show
+        show(doc)
+        return
     if mode != "Daily report":
         from services.strategy_panel import show
         show(doc, mode)

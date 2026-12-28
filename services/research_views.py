@@ -168,6 +168,7 @@ def trade_view(lab):
         st.info(replay['notice'])
     label=st.selectbox("Test to inspect",list(journals))
     if label==previous:
+        st.warning("Original replay for audit. Pre-upgrade results can omit the Tieramet share entitlement for BHAGYANGR on 8 Oct 2026.")
         original=replay['expected']
         st.write(f"Saved 1.4 rule · {replay['start']} to {replay['session']} · "
                  f"Original worst {_value(original.get('worst'),'+.2f',' R')} · {original['trades']:,} trades")
