@@ -1,5 +1,5 @@
 """Run in GitHub Actions. No order, hosted AI, news or broker calls are used."""
-from datetime import datetime
+from datetime import datetime,timedelta
 import json
 import os
 import sys
@@ -13,7 +13,8 @@ from services.market_scan import SAMPLE, directory, check, choose_list, load_fac
 from services.saved_scan import publish, FILE, unpack
 from services.context import sectors, confirm_shortlists
 from screeners.swing import StrategyBook
-from services import fund_data
+from services import fund_data,disclosures
+from screeners.first_green import Study
 from screeners.fund_swing import FundBook
 
 
@@ -36,7 +37,7 @@ def select(master, scope, selected):
 
 
 def build(now, scheduled, scope, master, selected="", facts=None, *,
-          checker=check, deadline=None, pause=0.35, reader=None, sector_data=None, prior=None, fund_feed=None, forward=None):
+          checker=check, deadline=None, pause=0.35, reader=None, sector_data=None, prior=None, fund_feed=None, forward=None, deal_feed=None):
     name,watch = select(master,scope,selected)
     if not watch:
         raise ValueError("No listings")
@@ -46,12 +47,14 @@ def build(now, scheduled, scope, master, selected="", facts=None, *,
     price,volume = 20.0,50000
     out,stop,failures=[], "", 0
     book=StrategyBook(price,volume)
+    studies=Study(deal_feed,disclosures.codes(master) if 'code' in master else {},str(cutoff-timedelta(days=365)))
     funds=FundBook(fund_feed) if fund_feed else None
     if funds:
         funds.ids.update(x['isin'] for r in (forward or []) for x in r['signals']
                          if x['state'] in ('Awaiting open','Awaiting full window','Missing open'))
     def observe(item,bars):
         book.record(item,bars)
+        studies.record(item,bars)
         if funds:
             funds.record(item,bars)
     extra={"recorder":observe} if checker is check else {}
@@ -117,7 +120,12 @@ def build(now, scheduled, scope, master, selected="", facts=None, *,
     except Exception:
         record=forward or []
         research['forward_warning']=True
-    return dict(format=1, strategies=strategies, fund=research,forward=record, session=session, started=now.strftime("%d %b %Y · %H:%M IST"),
+    try:
+        comparisons=studies.finish(session,blockers)
+        json.dumps(comparisons,allow_nan=False)
+    except Exception as exc:
+        comparisons=dict(error="Paper studies unavailable. "+type(exc).__name__)
+    return dict(format=1, comparisons=comparisons, strategies=strategies, fund=research,forward=record, session=session, started=now.strftime("%d %b %Y · %H:%M IST"),
                 trigger="Scheduled" if scheduled else "Manual test", scope=name,
                 scope_id=scope, price=price, volume=volume, rules=NAMES,
                 rows=clean, requested=len(watch), screenable=screened, reason=stop)
@@ -170,8 +178,13 @@ def run():
     except Exception:
         feed=None
         print("Monthly holdings unavailable. Continuing the original price scan.")
+    try:
+        deals=disclosures.fetch(app.session_limit(now))
+    except Exception:
+        deals=None
+        print("Deal archive unavailable. First green checks will be unverified.")
     report=build(now,scheduled,scope,master,os.environ.pop("SCAN_TICKERS",""),facts,
-                 deadline=time.monotonic()+285*60,sector_data=sectors(),prior=prior,fund_feed=feed,forward=forward)
+                 deadline=time.monotonic()+285*60,sector_data=sectors(),prior=prior,fund_feed=feed,forward=forward,deal_feed=deals)
     if not report:
         print("No new session confirmed. Prior report retained.")
         return 0
