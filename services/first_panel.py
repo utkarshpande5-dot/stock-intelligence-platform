@@ -68,13 +68,6 @@ def display_table(table,green):
                 r=table[key]
                 st.write(f"{label} · {r['trades']:,} trades · {number(r['mean'])} R average")
     else:
-        if 'pair10' in table:
-            with st.expander("Compare exits on the same entries"):
-                a,b=table['pair10'],table['pair63']
-                st.write(f"{a['trades']:,} matched entries · Ten-day mean {number(a['mean'])} R · "
-                         f"Trend exit mean {number(b['mean'])} R")
-                st.caption("Replays each completed trend-exit entry using the ten-day rules. "
-                           "This isolates the exit decision. The ten-day strategy on its own can enter more often.")
         st.caption("Verified dates restrict the ten-day model to sessions with complete deal checks. "
                    "The two crossover exits use different holding windows and can select different trades.")
 
@@ -119,7 +112,36 @@ def inspect(rows,arm,ex,session):
         tv=quote(ex+':'+r['ticker'].rsplit('.',1)[0],safe='')
         st.link_button('Review chart on TradingView','https://www.tradingview.com/chart/?symbol='+tv)
 
+def compare_exits(exchanges):
+    """Keep each exchange's paired sample separate from the standalone results."""
+    with st.expander("Compare exits on the same entries", expanded=True):
+        st.caption("Both exits use the same entry dates within each exchange. "
+                   "Means are per paper trade after assumed costs. One R is the planned risk.")
+        for venue in ("NSE", "BSE"):
+            table = exchanges.get(venue, {}).get("table", {})
+            short, long = table.get("pair10"), table.get("pair63")
+            with st.container(border=True):
+                if not short or not long:
+                    st.warning(f"{venue} · This report lacks the paired results. Check the next scheduled scan.")
+                    continue
+                if short["trades"] != long["trades"]:
+                    st.warning(f"{venue} · Entry counts differ. Comparison withheld.")
+                    continue
+                count = short["trades"]
+                st.markdown(f"**{venue}** · {count:,} matched entries")
+                if not count:
+                    st.caption("No entries with both exits completed.")
+                    continue
+                st.write(f"Ten-day mean {number(short['mean'])} R")
+                st.write(f"Trend exit mean {number(long['mean'])} R")
+        st.caption("The standalone ten-day test can enter more often. NSE and BSE can include the same stock.")
+
+
 def show(doc,mode):
+    from services.report_view import STUDIES
+    if mode not in STUDIES:
+        st.error("This page cannot display that report. Refresh the app and select a study.")
+        return
     research=doc.get('comparisons',{})
     if not research:
         st.info('This report predates the new studies. Run After close once after installing version 1.7.')
@@ -130,6 +152,10 @@ def show(doc,mode):
     green=mode=='First green'
     session=doc['session']
     st.caption("Paper research only · No orders or automatic strategy changes")
+    if not green:
+        st.markdown("#### EMA 8 / 32 crossover")
+        compare_exits(research['exchanges'])
+        st.markdown("#### Exchange details")
     ex=st.radio("Exchange",['NSE','BSE'],horizontal=True,key='study_venue')
     z=research['exchanges'][ex]
     st.caption(f"{z['checked']:,} histories checked · {z['errors']:,} errors · Signal dates from {research['start']}")

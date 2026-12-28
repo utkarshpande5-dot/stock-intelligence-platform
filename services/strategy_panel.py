@@ -92,10 +92,10 @@ def _watch(rows,cfg,conditions,market=None):
                               value=round(float(r.close),2),key=f"paper_{symbol}_{r.day}")
         if lo<=value<=hi:
             stop,target,risk=levels(value,r.atr,cfg)
-            a,b,c=st.columns(3)
-            a.metric("Model stop",f"₹{stop:,.2f}")
-            b.metric("Model target",f"₹{target:,.2f}")
-            c.metric("Risk per share",f"₹{risk:,.2f}")
+            # Keep all digits visible in portrait mode with the sidebar open.
+            st.metric("Model stop",f"₹{stop:,.2f}")
+            st.metric("Model target",f"₹{target:,.2f}")
+            st.metric("Risk per share",f"₹{risk:,.2f}")
             st.caption("The example starts at the signal close. Enter a hypothetical opening price to recalculate.")
         else:
             st.warning("Skip this setup under the opening gap rule.")
@@ -104,6 +104,10 @@ def _watch(rows,cfg,conditions,market=None):
 
 
 def show(doc,mode):
+    from services.report_view import STRATEGIES
+    if mode not in STRATEGIES:
+        st.error("This page needs a different report screen. Refresh the app to load it.")
+        return
     lab=doc.get("strategies")
     if not lab:
         st.info("This saved scan predates the strategy upgrade. Run After close once with "
@@ -203,7 +207,7 @@ def show(doc,mode):
                     "Rule":" AND ".join(describe(h["rules"])) or "No rule"} for h in history]),hide_index=True)
             else:
                 st.caption("Version history starts with the first saved model.")
-    else:
+    elif mode=="Swing strategy":
         st.markdown(f"#### {cfg['lookback']}-day breakout")
         with st.container(border=True):
             st.markdown(f"1. Close above the previous {cfg['lookback']} sessions’ highest high.\n"
