@@ -91,6 +91,10 @@ def inspect(rows,arm,ex,session):
     r=rows[idx]
     with st.container(border=True):
         st.write(f"**{r['ticker']}** · {r['signal']} · {r['isin']}")
+        if r.get("outcome") == "Check session gap":
+            st.warning("Price dates disagree with the session calendar. This example is excluded from the average.")
+        elif r.get("outcome") == "Waiting for open":
+            st.caption("The next open is missing from this saved report. This is a paper example only.")
         if arm in ('audit','clear','combined'):
             st.dataframe(pd.DataFrame(r['candles'],columns=['Day','Open ₹','Close ₹','Volume']),hide_index=True)
             st.write(r['deal']+' · '+(r['detail'] or 'Both exchanges checked'))
@@ -155,6 +159,9 @@ def show(doc,mode):
     if not green:
         st.markdown("#### EMA 8 / 32 crossover")
         compare_exits(research['exchanges'])
+        st.caption("The paired test needs 63 complete sessions and reserves each listing for that period. "
+                   "The independent ten-day test can use more recent and repeated entries. "
+                   "See Multi-factor test for date gaps and the effect of the largest winners.")
         st.markdown("#### Exchange details")
     ex=st.radio("Exchange",['NSE','BSE'],horizontal=True,key='study_venue')
     z=research['exchanges'][ex]

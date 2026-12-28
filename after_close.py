@@ -15,6 +15,7 @@ from services.context import sectors, confirm_shortlists
 from screeners.swing import StrategyBook
 from services import fund_data,disclosures
 from screeners.first_green import Study
+from screeners.multifactor import FactorAudit
 from screeners.fund_swing import FundBook
 
 
@@ -48,13 +49,16 @@ def build(now, scheduled, scope, master, selected="", facts=None, *,
     out,stop,failures=[], "", 0
     book=StrategyBook(price,volume)
     studies=Study(deal_feed,disclosures.codes(master) if 'code' in master else {},str(cutoff-timedelta(days=365)))
+    factors=FactorAudit(deal_feed)
     funds=FundBook(fund_feed) if fund_feed else None
     if funds:
         funds.ids.update(x['isin'] for r in (forward or []) for x in r['signals']
                          if x['state'] in ('Awaiting open','Awaiting full window','Missing open'))
     def observe(item,bars):
         book.record(item,bars)
+        first = len(studies.records)
         studies.record(item,bars)
+        factors.record(item, bars, studies.records[first:])
         if funds:
             funds.record(item,bars)
     extra={"recorder":observe} if checker is check else {}
@@ -125,7 +129,12 @@ def build(now, scheduled, scope, master, selected="", facts=None, *,
         json.dumps(comparisons,allow_nan=False)
     except Exception as exc:
         comparisons=dict(error="Paper studies unavailable. "+type(exc).__name__)
-    return dict(format=1, comparisons=comparisons, strategies=strategies, fund=research,forward=record, session=session, started=now.strftime("%d %b %Y · %H:%M IST"),
+    try:
+        factor_report = factors.finish(session, comparisons)
+        json.dumps(factor_report, allow_nan=False)
+    except Exception:
+        factor_report = dict(error="Factor comparison unavailable. Other reports are unaffected.")
+    return dict(format=1, multi=factor_report, comparisons=comparisons, strategies=strategies, fund=research,forward=record, session=session, started=now.strftime("%d %b %Y · %H:%M IST"),
                 trigger="Scheduled" if scheduled else "Manual test", scope=name,
                 scope_id=scope, price=price, volume=volume, rules=NAMES,
                 rows=clean, requested=len(watch), screenable=screened, reason=stop)

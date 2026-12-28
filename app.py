@@ -1,6 +1,6 @@
 """Stock Intelligence Terminal • tablet-friendly end-of-day price check.
 
-Install the strategy upgrade over version 1.6. This uses the original services,
+Install the strategy upgrade over version 1.7.1. This uses the original services,
 screeners and requirements. No order endpoint, account or API key is needed.
 """
 from datetime import datetime, time, timedelta
@@ -32,6 +32,7 @@ LEDGER = "Trade history"
 FUND = "Fund accumulation"
 GREEN = "First green"
 TREND = "Trend formula"
+MULTI = "Multi-factor test"
 UNIVERSE = Path(__file__).parent / "data" / "universe.csv"
 # Exchange security codes and vendor tickers can differ.
 BSE_NAMES = {"500325": "RELIANCE", "532454": "BHARTIARTL"}
@@ -261,10 +262,10 @@ def research(result, demo, custom=False):
 def main():
     st.set_page_config(page_title="Stock Intelligence Terminal", page_icon="📈", layout="wide")
     st.title("Stock Intelligence Terminal")
-    st.caption("NSE + BSE  /  Cash equities  /  End-of-day research  ·  Version 1.7.1")
+    st.caption("NSE + BSE  /  Cash equities  /  End-of-day research  ·  Version 1.8")
     st.sidebar.header("Controls")
-    mode = st.sidebar.selectbox("Data mode", [DEMO, YAHOO, MARKET, SAVED, SWING, LAB, CONTEXT, LEDGER, FUND, GREEN, TREND])
-    if mode in (SAVED, SWING, LAB, CONTEXT, LEDGER, FUND, GREEN, TREND):
+    mode = st.sidebar.selectbox("Data mode", [DEMO, YAHOO, MARKET, SAVED, SWING, LAB, CONTEXT, LEDGER, FUND, GREEN, TREND, MULTI])
+    if mode in (SAVED, SWING, LAB, CONTEXT, LEDGER, FUND, GREEN, TREND, MULTI):
         from services.report_view import panel
         st.sidebar.caption("Read-only · Angel One orders disabled")
         panel(research, datetime.now(IST), mode)
