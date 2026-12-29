@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 from services.disclosures import NONE,FOUND,UNKNOWN
 from screeners.events import EVENTS
+from services.session_repair import SPECIAL
 from screeners.swing import levels
 from screeners.fund_swing import summary
 
@@ -131,7 +132,9 @@ class Study:
         isgreen=set(indexes)
         feed=self.feed
         calendar=feed.seq if feed else {}
+        missing_special = [d for d in SPECIAL if days[0]<d<days[-1] and d not in days]
         def continuous(u,w):
+            if any(days[u]<d<=days[w] for d in missing_special):return False
             if not calendar or days[w]>feed.days[-1] or days[u]<feed.days[0]:return True
             return (days[u] in calendar and days[w] in calendar and calendar[days[w]]-calendar[days[u]]==w-u
                     and all(d in calendar for d in days[u:w+1]))

@@ -5,7 +5,7 @@ from services import saved_scan as storage
 
 STUDIES = ("First green", "Trend formula")
 STRATEGIES = ("Swing strategy", "AI strategy lab", "Market & sectors", "Trade history")
-PAGES = ("Multi-factor test", "Daily report", "Fund accumulation", *STUDIES, *STRATEGIES)
+PAGES = ("Data & market regime", "Multi-factor test", "Daily report", "Fund accumulation", *STUDIES, *STRATEGIES)
 
 
 def panel(research, now, mode="Daily report"):
@@ -57,6 +57,10 @@ def panel(research, now, mode="Daily report"):
     st.progress(attempts/doc["requested"],text=f"{attempts:,} / {doc['requested']:,} listings attempted")
     if doc["scope"]=="Starter check":
         st.info("The starter list checks ten listings. Market-wide scanning is a separate setting.")
+    if mode == "Data & market regime":
+        from services.regime_panel import show
+        show(doc)
+        return
     if mode == "Multi-factor test":
         from services.factor_panel import show
         show(doc)

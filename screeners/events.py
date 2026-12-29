@@ -4,6 +4,8 @@ Scope is deliberately narrow. Add verified events by ISIN. Never infer one from 
 import pandas as pd
 
 EVENTS={
+    'INE205A01025': ('2026-04-30','Vedanta • demerger, four resulting companies',
+                     'https://nsearchives.nseindia.com/content/circulars/CMTR73856.pdf'),
     'INE458B01036': ('2026-10-08','Bhagyanagar India → Tieramet, 1 for 1',
                      'https://nsearchives.nseindia.com/corporate/BHAGYANGR_18112026162542_Tieramet_PPT_Q2FY27.pdf')
 }

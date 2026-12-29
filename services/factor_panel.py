@@ -126,9 +126,13 @@ def show(doc):
         st.markdown("[Momentum research](https://www.niftyindices.com/indices/equity/strategy-indices/nifty200-momentum-30)"
                     " · [Crossover research](https://www.man.com/insights/need-for-speed-trend-following)")
     ex=st.radio("Exchange",["NSE","BSE"],horizontal=True,key="mf_venue")
+    if not doc.get("regime"):
+        st.warning("This saved report predates the 1.9 checks. See Data & market regime for the separate replay.")
+    else:
+        st.caption("For coverage, worst trades and the breadth test, choose Data & market regime.")
     data=doc.get("multi")
     if not data:
-        st.info("Your saved scan predates this test. The next successful 1.8 scan will add rolling results.")
+        st.info("Your saved scan predates this test. The next successful scan will add rolling results.")
         archive_view(ex)
         return
     if data.get("error"):

@@ -4,6 +4,7 @@ from collections import Counter
 import math
 import numpy as np
 from screeners.events import EVENTS
+from services.session_repair import SPECIAL
 
 MIN_MOMENTUM = 0.5
 MIN_RELATIVE_VOLUME = 1.0
@@ -63,7 +64,8 @@ def missing_dates(feed, dates, i, span):
 
 class FactorAudit:
     """Collect only existing signals. This module never selects earlier fills using future bars."""
-    def __init__(self, feed):
+    def __init__(self, feed, specials=SPECIAL):
+        self.specials = specials
         self.feed = feed
         self.data = {ex: [] for ex in EXCHANGES}
         self.errors = Counter()
@@ -90,6 +92,7 @@ class FactorAudit:
         if "Stock Splits" in bars:
             cuts.update(dates[j] for j in np.flatnonzero(bars["Stock Splits"].fillna(0).to_numpy()))
         reset = sorted(np.searchsorted(dates, list(cuts)).tolist()) if cuts else []
+        absent = [d for d in self.specials if dates[0]<d<dates[-1] and d not in pos]
         batch, gaps = [], Counter()
         for row in log:
             ride = row.get("ride")
@@ -107,11 +110,16 @@ class FactorAudit:
                 continue
             last = max((j for j in reset if j <= i), default=-1)
             f = features(close, volume, i, last)
+            if f and any(dates[i-252]<day<=t for day in absent):
+                f = None
             pair = ride["net"] is not None and row["net"] is not None
             if pair and (row["entry_day"] != ride["entry_day"] or row["entry"] != ride["entry"]):
                 raise ValueError("Mismatched fills")
             state = "Completed" if pair else ride["outcome"] if ride["net"] is None else row["outcome"]
-            batch.append(dict(signal=t, ticker=row["ticker"], isin=row["isin"], close=row["close"],
+            k = pos.get(ride.get("exit_day"))
+            trace = {} if k is None else dict(exit_price=ride.get('exit'), prev_close=float(close[k-1]),
+                                               open_out=float(bars.Open.iat[k]))
+            batch.append(dict(atr=row.get('atr'), **trace, signal=t, ticker=row["ticker"], isin=row["isin"], close=row["close"],
                               entry=ride.get("entry"), day=ride.get("entry_day"), stop=ride.get("stop"),
                               out=ride.get("exit_day"), exit=ride.get("outcome"), state=state,
                               short=row["net"] if pair else None, long=ride["net"] if pair else None,

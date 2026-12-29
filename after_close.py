@@ -16,6 +16,9 @@ from screeners.swing import StrategyBook
 from services import fund_data,disclosures
 from screeners.first_green import Study
 from screeners.multifactor import FactorAudit
+from services.session_repair import Repair
+from screeners.regime import Breadth, FollowUp
+from screeners import regime_report
 from screeners.fund_swing import FundBook
 
 
@@ -38,7 +41,7 @@ def select(master, scope, selected):
 
 
 def build(now, scheduled, scope, master, selected="", facts=None, *,
-          checker=check, deadline=None, pause=0.35, reader=None, sector_data=None, prior=None, fund_feed=None, forward=None, deal_feed=None):
+          checker=check, deadline=None, pause=0.35, reader=None, sector_data=None, prior=None, fund_feed=None, forward=None, deal_feed=None, repair=None, regime_prior=None):
     name,watch = select(master,scope,selected)
     if not watch:
         raise ValueError("No listings")
@@ -50,11 +53,18 @@ def build(now, scheduled, scope, master, selected="", facts=None, *,
     book=StrategyBook(price,volume)
     studies=Study(deal_feed,disclosures.codes(master) if 'code' in master else {},str(cutoff-timedelta(days=365)))
     factors=FactorAudit(deal_feed)
+    breadth=Breadth(studies.start,repair.dates) if repair else Breadth(studies.start)
+    follow=FollowUp(regime_prior,scope,deal_feed)
     funds=FundBook(fund_feed) if fund_feed else None
     if funds:
         funds.ids.update(x['isin'] for r in (forward or []) for x in r['signals']
                          if x['state'] in ('Awaiting open','Awaiting full window','Missing open'))
     def observe(item,bars):
+        try:
+            breadth.add(item,bars)
+            follow.observe(item,bars)
+        except Exception:
+            breadth.errors+=1
         book.record(item,bars)
         first = len(studies.records)
         studies.record(item,bars)
@@ -69,7 +79,15 @@ def build(now, scheduled, scope, master, selected="", facts=None, *,
         if deadline is not None and time.monotonic()>=deadline:
             stop="Time budget reached. The remaining listings were not attempted."
             break
-        record=checker(item,now.date(),cutoff,price,volume,facts or {},NAMES,app.clean_bars,app.indicators,**extra)
+        def clean(raw,limit):
+            bars=app.clean_bars(raw,limit)
+            if repair:
+                try:
+                    return repair.apply(item,bars)
+                except Exception:
+                    repair.errors+=1
+            return bars
+        record=checker(item,now.date(),cutoff,price,volume,facts or {},NAMES,clean,app.indicators,**extra)
         out.append(record)
         failures=0 if record["session"] else failures+1
         if "RateLimit" in record["status"] or failures>=8:
@@ -134,7 +152,13 @@ def build(now, scheduled, scope, master, selected="", facts=None, *,
         json.dumps(factor_report, allow_nan=False)
     except Exception:
         factor_report = dict(error="Factor comparison unavailable. Other reports are unaffected.")
-    return dict(format=1, multi=factor_report, comparisons=comparisons, strategies=strategies, fund=research,forward=record, session=session, started=now.strftime("%d %b %Y · %H:%M IST"),
+    try:
+        regime=regime_report.finish(breadth,factors,factor_report,repair,regime_prior,scope,session,
+                                    scheduled,blockers,follow)
+        json.dumps(regime,allow_nan=False)
+    except Exception:
+        regime=dict(error="Breadth check unavailable for this scan.", log=regime_prior or [])
+    return dict(format=1, regime=regime, multi=factor_report, comparisons=comparisons, strategies=strategies, fund=research,forward=record, session=session, started=now.strftime("%d %b %Y · %H:%M IST"),
                 trigger="Scheduled" if scheduled else "Manual test", scope=name,
                 scope_id=scope, price=price, volume=volume, rules=NAMES,
                 rows=clean, requested=len(watch), screenable=screened, reason=stop)
@@ -175,8 +199,10 @@ def run():
     facts=load_facts(os.environ.pop("SCAN_FACTS","").encode("utf-8"))
     prior=None
     forward=[]
+    regime_prior=[]
     if FILE.is_file():
         previous=unpack(FILE.read_bytes(),password)
+        regime_prior=previous.get('regime',{}).get('log',[])
         forward=previous.get('forward',[])
         if previous.get('scope_id')==scope:
             from screeners.competition import reference_rule
@@ -192,8 +218,10 @@ def run():
     except Exception:
         deals=None
         print("Deal archive unavailable. First green checks will be unverified.")
+    repair=Repair(app.session_limit(now),deals)
     report=build(now,scheduled,scope,master,os.environ.pop("SCAN_TICKERS",""),facts,
-                 deadline=time.monotonic()+285*60,sector_data=sectors(),prior=prior,fund_feed=feed,forward=forward,deal_feed=deals)
+                 deadline=time.monotonic()+285*60,sector_data=sectors(),prior=prior,fund_feed=feed,forward=forward,deal_feed=deals,
+                 repair=repair,regime_prior=regime_prior)
     if not report:
         print("No new session confirmed. Prior report retained.")
         return 0
