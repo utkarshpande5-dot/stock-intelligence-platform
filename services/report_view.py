@@ -5,13 +5,13 @@ from services import saved_scan as storage
 
 STUDIES = ("First green", "Trend formula")
 STRATEGIES = ("Swing strategy", "AI strategy lab", "Market & sectors", "Trade history")
-PAGES = ("Data & market regime", "Multi-factor test", "Daily report", "Fund accumulation", *STUDIES, *STRATEGIES)
+PAGES = ("Portfolio tests", "Quant rankings", "Forward results", "Market & sectors", "AI strategy lab")
+ARCHIVE = ("Data & market regime", "Multi-factor test", "Fund accumulation", *STUDIES, "Swing strategy", "Trade history")
 
 
-def panel(research, now, mode="Daily report"):
+def panel(research, now, mode="Quant rankings"):
     import streamlit as st
-    from services.market_panel import _results
-    if mode not in PAGES:
+    if mode not in (*PAGES[1:],*ARCHIVE):
         st.error("This report screen is unavailable. Refresh the app and choose a report again.")
         return
     st.subheader(mode)
@@ -77,6 +77,5 @@ def panel(research, now, mode="Daily report"):
         from services.strategy_panel import show
         show(doc, mode)
         return
-    st.caption("These are local interpretations of the seven rules. Missing FII or EPS values cannot confirm a match. "
-               "The on-demand news and external charts below may be newer than this report.")
-    _results(doc["rows"],doc["rules"],research,doc["price"],doc["volume"])
+    from services import leader_panel
+    leader_panel.current(doc,mode,now.date())

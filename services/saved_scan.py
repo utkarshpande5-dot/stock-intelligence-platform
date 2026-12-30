@@ -85,7 +85,7 @@ def publish(report, password, path=FILE):
     return True
 
 
-def panel(research, now, mode="Daily report"):
+def panel(research, now, mode="Quant rankings"):
     """Compatibility entry point for earlier app versions."""
     from services.report_view import panel as render
     return render(research, now, mode)

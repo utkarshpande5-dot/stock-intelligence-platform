@@ -41,6 +41,7 @@ class ReportView(unittest.TestCase):
         ), patch.object(saved_scan, "FILE", Path(folder)/"private.scan"):
             saved_scan.FILE.write_bytes(saved_scan.pack(report, key))
             at = AppTest.from_file(str(app_path), default_timeout=30).run()
+            at.sidebar.checkbox[0].check().run()
             at.sidebar.selectbox[0].select("Trend formula").run()
             self.assertNotIn("matched entries", body())
             at.text_input[0].set_value(key)

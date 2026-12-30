@@ -8,8 +8,8 @@ import time
 import pandas as pd
 import app
 from cryptography.fernet import InvalidToken
-from screeners.personal import NAMES
-from services.market_scan import SAMPLE, directory, check, choose_list, load_facts, rank
+from services.leader_scan import LeadersBook
+from services.market_scan import SAMPLE, directory, check, choose_list
 from services.saved_scan import publish, FILE, unpack
 from services.context import sectors, confirm_shortlists
 from screeners.swing import StrategyBook
@@ -40,8 +40,8 @@ def select(master, scope, selected):
     return "Personal watchlist",watch
 
 
-def build(now, scheduled, scope, master, selected="", facts=None, *,
-          checker=check, deadline=None, pause=0.35, reader=None, sector_data=None, prior=None, fund_feed=None, forward=None, deal_feed=None, repair=None, regime_prior=None):
+def build(now, scheduled, scope, master, selected="", *,
+          checker=check, deadline=None, pause=0.35, reader=None, sector_data=None, prior=None, fund_feed=None, forward=None, deal_feed=None, repair=None, regime_prior=None, leaders_prior=None):
     name,watch = select(master,scope,selected)
     if not watch:
         raise ValueError("No listings")
@@ -50,6 +50,7 @@ def build(now, scheduled, scope, master, selected="", facts=None, *,
         return None
     price,volume = 20.0,50000
     out,stop,failures=[], "", 0
+    leaders=LeadersBook()
     book=StrategyBook(price,volume)
     studies=Study(deal_feed,disclosures.codes(master) if 'code' in master else {},str(cutoff-timedelta(days=365)))
     factors=FactorAudit(deal_feed)
@@ -65,6 +66,7 @@ def build(now, scheduled, scope, master, selected="", facts=None, *,
             follow.observe(item,bars)
         except Exception:
             breadth.errors+=1
+        leaders.observe(item,bars)
         book.record(item,bars)
         first = len(studies.records)
         studies.record(item,bars)
@@ -74,7 +76,6 @@ def build(now, scheduled, scope, master, selected="", facts=None, *,
     extra={"recorder":observe} if checker is check else {}
     if reader is not None:
         extra["reader"]=reader
-        extra["supplement"]=False
     for item in watch:
         if deadline is not None and time.monotonic()>=deadline:
             stop="Time budget reached. The remaining listings were not attempted."
@@ -87,7 +88,7 @@ def build(now, scheduled, scope, master, selected="", facts=None, *,
                 except Exception:
                     repair.errors+=1
             return bars
-        record=checker(item,now.date(),cutoff,price,volume,facts or {},NAMES,clean,app.indicators,**extra)
+        record=checker(item,now.date(),cutoff,price,volume,clean,app.indicators,**extra)
         out.append(record)
         failures=0 if record["session"] else failures+1
         if "RateLimit" in record["status"] or failures>=8:
@@ -100,8 +101,7 @@ def build(now, scheduled, scope, master, selected="", facts=None, *,
     session=max(r["session"] for r in out)
     if scheduled and session!=now.date().isoformat():
         return None
-    audit,_=rank(out,NAMES)
-    screened=int(audit.status.isin(["Matched","No rule matched","Some inputs missing"]).sum())
+    screened=sum(r["status"]=="Checked" and r["session"]==session for r in out)
     if not screened and not any(r["status"] == "Below price or volume filter" and r["session"]==session for r in out):
         raise RuntimeError("No usable current history.")
     missing=sum(not r["session"] for r in out)
@@ -119,7 +119,7 @@ def build(now, scheduled, scope, master, selected="", facts=None, *,
         strategies=book.finish(session,blockers,sector_data,prior)
         json.dumps(strategies,allow_nan=False)
     except Exception as exc:
-        strategies=dict(message="Strategy research unavailable. The seven-rule report is still usable.",
+        strategies=dict(message="Strategy research unavailable. Check the other studies.",
                         error=type(exc).__name__)
         print("Strategy research did not finish. See the report for details.")
     research=dict(error="Fund disclosures unavailable for this scan. No signals inferred from older data.")
@@ -158,9 +158,15 @@ def build(now, scheduled, scope, master, selected="", facts=None, *,
         json.dumps(regime,allow_nan=False)
     except Exception:
         regime=dict(error="Breadth check unavailable for this scan.", log=regime_prior or [])
-    return dict(format=1, regime=regime, multi=factor_report, comparisons=comparisons, strategies=strategies, fund=research,forward=record, session=session, started=now.strftime("%d %b %Y · %H:%M IST"),
+    try:
+        ranks=leaders.finish(session,scope,scheduled,blockers,sector_data,leaders_prior,
+                             getattr(deal_feed,'days',()),getattr(repair,'dates',()))
+        json.dumps(ranks,allow_nan=False)
+    except Exception as exc:
+        ranks=dict(error="Ranking unavailable. "+type(exc).__name__,journal=leaders_prior or {})
+    return dict(format=1, leaders=ranks, regime=regime, multi=factor_report, comparisons=comparisons, strategies=strategies, fund=research,forward=record, session=session, started=now.strftime("%d %b %Y · %H:%M IST"),
                 trigger="Scheduled" if scheduled else "Manual test", scope=name,
-                scope_id=scope, price=price, volume=volume, rules=NAMES,
+                scope_id=scope, price=price, volume=volume, rules=[],
                 rows=clean, requested=len(watch), screenable=screened, reason=stop)
 
 
@@ -196,7 +202,8 @@ def run():
             print("No current reference session confirmed. Prior report retained.")
             return 0
     master=directory(now.date())
-    facts=load_facts(os.environ.pop("SCAN_FACTS","").encode("utf-8"))
+    os.environ.pop("SCAN_FACTS",None)
+    leaders_prior={}
     prior=None
     forward=[]
     regime_prior=[]
@@ -204,6 +211,7 @@ def run():
         previous=unpack(FILE.read_bytes(),password)
         regime_prior=previous.get('regime',{}).get('log',[])
         forward=previous.get('forward',[])
+        leaders_prior=previous.get('leaders',{}).get('journal',{})
         if previous.get('scope_id')==scope:
             from screeners.competition import reference_rule
             prior=reference_rule(previous)
@@ -219,9 +227,9 @@ def run():
         deals=None
         print("Deal archive unavailable. First green checks will be unverified.")
     repair=Repair(app.session_limit(now),deals)
-    report=build(now,scheduled,scope,master,os.environ.pop("SCAN_TICKERS",""),facts,
+    report=build(now,scheduled,scope,master,os.environ.pop("SCAN_TICKERS",""),
                  deadline=time.monotonic()+285*60,sector_data=sectors(),prior=prior,fund_feed=feed,forward=forward,deal_feed=deals,
-                 repair=repair,regime_prior=regime_prior)
+                 repair=repair,regime_prior=regime_prior,leaders_prior=leaders_prior)
     if not report:
         print("No new session confirmed. Prior report retained.")
         return 0
@@ -244,7 +252,7 @@ if __name__=="__main__":
         print("Saved report could not be opened. Restore its original SCAN_PASSWORD before retrying.")
         sys.exit(1)
     except ValueError:
-        print("Invalid configuration or unexpected directory. Check scope, ticker suffixes and optional facts.")
+        print("Invalid configuration or unexpected directory. Check scope and ticker suffixes.")
         sys.exit(1)
     except Exception:
         print("Scan could not complete. Check data availability and the job setup. Earlier report retained.")

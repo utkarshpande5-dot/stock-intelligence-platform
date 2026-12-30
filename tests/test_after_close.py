@@ -8,7 +8,7 @@ import pandas as pd
 from cryptography.fernet import InvalidToken
 import app
 from after_close import build
-from services.market_scan import SAMPLE,rank
+from services.market_scan import SAMPLE
 from services.saved_scan import publish,unpack,pack
 
 def directory():
@@ -16,15 +16,11 @@ def directory():
                               isin=t[:-3], symbol=t[:-3], name=t[:-3],series="EQ",code="1",member=True)
                          for t in SAMPLE])
 
-def mock(item, today, cutoff, price, volume, facts, names, *args):
+def mock(item, today, cutoff, price, volume, *args):
     short=item["ticker"]=="RELIANCE.BO"
     row=dict(item,session="2026-12-24",days=1 if short else 500,close=100.,
              status="Short history · need 200" if short else "Checked",count=0,
              evaluated=0,matched_screeners="",sources="",detail="")
-    if not short:
-        row.update({name: "No" for name in names})
-        if item["ticker"]=="ICICIBANK.NS":
-            row["Narrow range"]="Match"
     return row
 
 class ReportTests(unittest.TestCase):
@@ -36,7 +32,8 @@ class ReportTests(unittest.TestCase):
         r=self.make()
         self.assertEqual(r["session"],"2026-12-24")
         self.assertEqual(r["screenable"],9)
-        self.assertEqual(rank(r["rows"],r["rules"])[1].ticker.tolist(),["ICICIBANK.NS"])
+        self.assertEqual(r["rules"],[])
+        self.assertIn("leaders",r)
 
     def test_same_day(self):
         r=build(datetime(2026,12,24,18,tzinfo=app.IST),True,"starter",directory(),checker=mock,pause=0)

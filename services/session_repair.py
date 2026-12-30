@@ -36,7 +36,7 @@ def download(url):
         return bytes(raw)
 
 
-def read_close(raw, venue, day):
+def read_close(raw, venue, day, allowed_series=None):
     if len(raw) > MAX_FILE:
         raise ValueError('Oversized file')
     if raw[:2] == b'PK':
@@ -49,6 +49,8 @@ def read_close(raw, venue, day):
     for row in csv.DictReader(StringIO(raw.decode('utf-8-sig'))):
         if (row['TradDt'],row['Src'],row['Sgmt']) != (day, venue, 'CM'):
             raise ValueError('Mismatched venue or date')
+        if allowed_series is not None and row.get('SctySrs') not in allowed_series:
+            continue
         key = row['ISIN']
         if not re.fullmatch(r'INE[A-Z0-9]{4}01[A-Z0-9]{3}',key or ''):
             continue

@@ -111,7 +111,7 @@ def show(doc,mode):
     lab=doc.get("strategies")
     if not lab:
         st.info("This saved scan predates the strategy upgrade. Run After close once with "
-                "configured selected, or wait for the next scheduled scan. Your Daily report still works.")
+                "configured selected, or wait for the next scheduled scan.")
         return
     if 'config' not in lab:
         st.warning(lab.get('message','Strategy results unavailable.'))
