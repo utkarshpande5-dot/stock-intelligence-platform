@@ -1,4 +1,4 @@
-"""Private Streamlit reader. No market API, trading calls or training in the UI."""
+"""Private dashboard with optional option quotes. No orders or model training in the UI."""
 
 from datetime import date, datetime
 from hashlib import sha256
@@ -8,7 +8,7 @@ import streamlit as st
 from services import saved_scan
 from services.portfolio import BOOKS, CAPITAL, following, upcoming, statistics
 
-PAGES = ("Portfolios", "Performance", "Trade history", "AI strategy lab")
+PAGES = ("Portfolios", "Performance", "Trade history", "AI strategy lab", "F&O scanner")
 
 
 def rupee(x):
@@ -330,12 +330,18 @@ def main():
     st.sidebar.header("Stock Intelligence")
     page = st.sidebar.radio("Workspace", PAGES)
     st.sidebar.caption(
-        "NSE cash equities · Version 4.0\n\nPaper only · Orders disabled"
+        "NSE cash and stock options · Version 4.1\n\nPaper only · Orders disabled"
     )
     st.title(page)
-    st.caption("After close · Weekdays at 5:37 pm IST · Paper research")
+    if page != PAGES[4]:
+        st.caption("After close · Weekdays at 5:37 pm IST · Paper research")
     doc = unlock()
     if doc is None:
+        return
+    if page == PAGES[4]:
+        from services.option_view import render
+
+        render(doc)
         return
     if doc.get("paper_version") != 4:
         st.info(

@@ -60,6 +60,16 @@ def build(previous, d, feed):
                     tri[day.isoformat()] = value
         except Exception:
             pass
+    # An unavailable option report must never hold up the cash accounts.
+    options = dict(previous.get("options") or {})
+    try:
+        from services.options_data import daily_book
+
+        options = daily_book(
+            feed, options, d, history[history.date.eq(d.isoformat())], events
+        )
+    except Exception:
+        options["error"] = "Option accounting paused. Previous results retained."
     history = list(previous.get("lab_history", []))
     try:
         from services.lab import research
@@ -85,6 +95,7 @@ def build(previous, d, feed):
         paper_version=4,
         session=d.isoformat(),
         books=books,
+        options=options,
         tri=tri,
         lab=lab,
         lab_history=history[-60:],

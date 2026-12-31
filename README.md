@@ -1,8 +1,8 @@
-# Stock Intelligence Terminal 4.0
+# Stock Intelligence Terminal 4.1
 
-A private, read-only Streamlit dashboard for three independent NSE cash-equity paper portfolios. It uses the existing encrypted report and the After close schedule. There is no broker integration, automatic strategy promotion, borrowing, short selling or paid model API.
+A private Streamlit dashboard for three independent NSE cash-equity paper portfolios and a separate stock options paper test. The encrypted After close report works without a broker. Optional Dhan or Zerodha quotes are off by default. The app cannot place orders.
 
-## Four screens
+## Five screens
 
 | Screen | What to check |
 |---|---|
@@ -10,6 +10,7 @@ A private, read-only Streamlit dashboard for three independent NSE cash-equity p
 | Performance | Daily valuations, return, maximum drawdown, dividends, model tax, gross Nifty 500 TRI and CSV export |
 | Trade history | Opening fills, quantities, fees, skipped orders, share changes, dividends, realised profits and CSV export |
 | AI strategy lab | A separate regression tree, chronological test and the last 60 research snapshots |
+| F&O scanner | Calls and puts, entry levels, stops, targets, optional live quotes and daily intraday versus swing results. See the [options guide](OPTIONS.md). |
 
 The previous scanner pages, study menus, sample lists, screeners, provider-specific prototypes and their daily jobs are retired. Earlier versions remain in Git. The first successful 4.0 run retains prior forward records, the ranking journal, regime log and AI rule history inside the encrypted file. It creates three new ₹5,00,000 accounts. Earlier backtests and paper balances have no effect on the starting values.
 

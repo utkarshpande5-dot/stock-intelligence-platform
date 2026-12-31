@@ -8,7 +8,7 @@ from services import saved_scan, portfolio
 
 
 class Dashboard(unittest.TestCase):
-    def test_four_views_and_relock(self):
+    def test_five_views_and_relock(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "latest.scan"
             pwd = "test-passphrase-for-local-tests"
@@ -21,7 +21,13 @@ class Dashboard(unittest.TestCase):
                 ).run()
                 self.assertEqual(
                     app.sidebar.radio[0].options,
-                    ["Portfolios", "Performance", "Trade history", "AI strategy lab"],
+                    [
+                        "Portfolios",
+                        "Performance",
+                        "Trade history",
+                        "AI strategy lab",
+                        "F&O scanner",
+                    ],
                 )
                 app.text_input[0].set_value(pwd)
                 app.button[0].click().run()
