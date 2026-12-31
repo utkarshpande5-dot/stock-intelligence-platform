@@ -13,6 +13,7 @@ from services.portfolio import session
 
 IST = ZoneInfo("Asia/Kolkata")
 DIRECTORIES = {
+    "FYERS": "https://public.fyers.in/sym_details/NSE_FO.csv",
     "Zerodha": "https://api.kite.trade/instruments/NFO",
     "Dhan": "https://images.dhan.co/api-data/api-scrip-master-detailed.csv",
 }
@@ -21,8 +22,22 @@ DIRECTORIES = {
 def directory(provider, data):
     """Match each contract on exchange ID, name, expiry, strike, side and lot."""
     result = {}
-    for r in csv.DictReader(StringIO(data.decode("utf-8-sig"))):
-        if provider == "Zerodha":
+    stream = StringIO(data.decode("utf-8-sig"))
+    for r in (csv.reader(stream) if provider == "FYERS" else csv.DictReader(stream)):
+        if provider == "FYERS":
+            # NSE_FO is headerless. Instrument type 15 is a stock option.
+            if (
+                len(r) < 17
+                or r[2] != "15"
+                or r[10:12] != ["10", "11"]
+                or r[16] not in ("CE", "PE")
+                or not r[9].startswith("NSE:")
+            ):
+                continue
+            expiry = datetime.fromtimestamp(int(r[8]), IST).date().isoformat()
+            key = (r[12], r[13], expiry, float(r[15]), r[16], int(r[3]))
+            value = (r[9], r[0])
+        elif provider == "Zerodha":
             if r["exchange"] != "NFO" or r["segment"] != "NFO-OPT":
                 continue
             key = (
@@ -69,7 +84,7 @@ def download(provider):
 
 
 def snapshots(provider, credentials, selected):
-    """Only these two fixed quote endpoints ever receive the configured session."""
+    """Batch snapshots for the two providers that include last trade times."""
     key, token = credentials
     if not selected or not (key and token):
         return {}

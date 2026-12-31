@@ -2,8 +2,7 @@
 
 from datetime import datetime, date
 from zoneinfo import ZoneInfo
-from hashlib import sha256
-from services import saved_scan, option_quotes as oq
+from services import fyers, fyers_view, option_quotes as oq
 
 import pandas as pd
 import streamlit as st
@@ -173,14 +172,21 @@ def ledger(book):
             )
 
 
-@st.cache_resource(ttl=3600, max_entries=2, show_spinner=False)
+@st.cache_resource(ttl=3600, max_entries=3, show_spinner=False)
 def instruments(provider, day):
     return oq.download(provider)
 
 
 def settings():
+    app_id, secret = fyers_view.config()
+    if app_id or secret:
+        return "FYERS", (
+            fyers_view.credentials(datetime.now(IST)) if app_id and secret else ("", "")
+        )
     try:
         provider = st.secrets.get("OPTION_PROVIDER", "")
+        if provider not in ("Dhan", "Zerodha"):
+            return "", ("", "")
         prefix = "KITE" if provider == "Zerodha" else "DHAN"
         key = "KITE_API_KEY" if prefix == "KITE" else "DHAN_CLIENT_ID"
         return provider, (
@@ -191,32 +197,62 @@ def settings():
         return "", ("", "")
 
 
+@st.fragment(run_every=5)
+def fyers_monitor(book):
+    monitor(book, "FYERS")
+
+
 @st.fragment(run_every=10)
-def monitor(book):
-    # Do not poll after relock, a report replacement or a change of session.
-    unlocked = st.session_state.get("unlocked_scan")
-    if not unlocked or unlocked[1].get("options") != book:
+def batch_monitor(book, provider):
+    monitor(book, provider)
+
+
+def monitor(book, expected):
+    if not fyers_view.current(book):
         return
-    if sha256(saved_scan.FILE.read_bytes()).hexdigest() != unlocked[0]:
-        st.rerun()
     provider, keys = settings()
     now = datetime.now(IST)
+    if provider != expected or not all(keys):
+        st.rerun()
     if not oq.active(now) or book["due"] != now.date().isoformat():
         st.info("Outside this watchlist’s regular trading session. Live checks paused.")
-        return
-    if provider not in oq.DIRECTORIES or not all(keys):
-        st.warning("Broker settings are unavailable.")
         return
     carry = [p for p in book["pairs"] if "net" not in p["Swing"]]
     rows = book["plan"] + carry
     if not rows:
         st.caption("No contracts to monitor.")
         return
+    if provider == "FYERS":
+        all_contracts = "Rotate through all contracts"
+        focus = st.selectbox(
+            "Follow a contract",
+            [all_contracts] + [name(p) for p in rows],
+            key="fy_priority_" + book["due"],
+        )
+        if focus != all_contracts:
+            rows = [p for p in rows if name(p) == focus]
     try:
         master = instruments(provider, now.date())
         selected = {p["token"]: v for p in rows if (v := oq.match(master, p))}
-        quotes = oq.snapshots(provider, keys, selected)
+        if provider == "FYERS":
+            quotes = st.session_state["fy_rotation"].poll(keys, selected)
+        else:
+            quotes = oq.snapshots(provider, keys, selected)
+    except fyers.LimitReached:
+        st.warning(
+            "FYERS rate limit reached. Checks are paused. Wait for the limit to reset before resuming."
+        )
+        if st.button("Resume quote checks"):
+            st.session_state["fy_rotation"].paused = False
+            st.rerun()
+        return
     except PermissionError:
+        if provider == "FYERS":
+            fyers_view.disconnect()
+            st.session_state["fy_notice"] = (
+                "FYERS rejected this session. Check Market Data access and sign in again."
+            )
+            st.rerun()
         st.warning(
             "Broker session rejected. Check the daily access token and market data subscription in your broker account."
         )
@@ -227,8 +263,19 @@ def monitor(book):
         )
         return
     now = datetime.now(IST)
+    if provider == "FYERS":
+        st.caption(
+            f"Panel updated at {now:%H:%M:%S} IST · One contract every 5 seconds while open. "
+            f"About {5*len(selected)} seconds per round. Only trades from the last 30 seconds can show signals."
+            if selected
+            else "No exact contract matches in the FYERS directory."
+        )
+    else:
+        st.caption(
+            f"{provider} · Checked at {now:%H:%M:%S} IST · Every 10 seconds while this page is open."
+        )
     st.caption(
-        f"{provider} · Checked at {now:%H:%M:%S} IST · Every 10 seconds while this page is open. A touch may have occurred earlier."
+        "A price touch may have occurred earlier. Keep this tab visible and your phone awake for live checks."
     )
     if book["ban"] != "Verified":
         st.warning(
@@ -238,6 +285,15 @@ def monitor(book):
         result = oq.assess(p, quotes.get(p["token"]), now, "Swing" in p)
         with st.container(border=True):
             st.markdown(f"**{name(p)}**")
+            if p["token"] not in selected:
+                st.caption("Contract details could not be verified. Signal withheld.")
+                continue
+            if (
+                provider == "FYERS"
+                and selected[p["token"]] not in st.session_state["fy_rotation"].checked
+            ):
+                st.caption("Waiting for the first FYERS check.")
+                continue
             if not result:
                 st.caption("No verified trade within 30 seconds. Signal withheld.")
                 continue
@@ -254,14 +310,31 @@ def monitor(book):
 
 def live(book):
     provider, keys = settings()
-    if provider not in oq.DIRECTORIES or not all(keys):
+    ready = book.get("due") and not book.get("error")
+    if provider == "FYERS" and all(keys):
+        st.write("**FYERS signed in** · Market data only")
+        if st.button("Disconnect FYERS"):
+            fyers_view.disconnect()
+            st.rerun()
+        if ready:
+            fyers_monitor(book)
+    elif provider == "FYERS" and all(fyers_view.config()):
+        if notice := st.session_state.pop("fy_notice", None):
+            st.warning(notice)
+        fyers_view.sign_in(book)
+    elif provider in ("Dhan", "Zerodha") and all(keys):
+        st.caption(f"{provider} configured · Session status depends on current quotes")
+        if ready:
+            batch_monitor(book, provider)
+    else:
+        if provider == "FYERS":
+            st.warning(
+                "FYERS setup is incomplete. Check both fields in Streamlit Secrets."
+            )
         st.info(
             "Live quotes off. The daily paper test runs without a broker connection."
         )
-    else:
-        st.caption(f"{provider} configured · Session status depends on current quotes")
-        if book.get("due") and not book.get("error"):
-            monitor(book)
+        fyers_view.setup()
     with st.expander("Phone alerts and optional broker setup"):
         st.write(
             "For a free Kite notification, open the exact option and tap Set alert. Choose a simple alert with last traded price at or above the trigger. Check the opening gap separately. Avoid order triggers."

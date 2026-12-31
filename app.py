@@ -5,7 +5,7 @@ from hashlib import sha256
 from zoneinfo import ZoneInfo
 import pandas as pd
 import streamlit as st
-from services import saved_scan
+from services import saved_scan, fyers_view
 from services.portfolio import BOOKS, CAPITAL, following, upcoming, statistics
 
 PAGES = ("Portfolios", "Performance", "Trade history", "AI strategy lab", "F&O scanner")
@@ -21,11 +21,14 @@ def pct(x):
 
 def unlock():
     if not saved_scan.FILE.exists():
+        fyers_view.disconnect()
+        st.session_state.pop("unlocked_scan", None)
         st.info("Waiting for the first encrypted After close report.")
         return
     blob = saved_scan.FILE.read_bytes()
     version = sha256(blob).hexdigest()
     if st.session_state.get("unlocked_scan", (None,))[0] != version:
+        fyers_view.disconnect()
         st.session_state.pop("unlocked_scan", None)
         with st.form("open_scan", clear_on_submit=True):
             key = st.text_input(
@@ -45,6 +48,7 @@ def unlock():
         st.session_state["unlocked_scan"] = (version, doc)
         st.rerun()
     if st.sidebar.button("Lock report"):
+        fyers_view.disconnect()
         del st.session_state["unlocked_scan"]
         st.rerun()
     return st.session_state["unlocked_scan"][1]
@@ -327,14 +331,21 @@ def main():
     st.set_page_config(
         page_title="Stock Intelligence Terminal", page_icon="📈", layout="wide"
     )
+    if "auth_code" in st.query_params or "state" in st.query_params:
+        fyers_view.callback()
+        return
     st.sidebar.header("Stock Intelligence")
     page = st.sidebar.radio("Workspace", PAGES)
     st.sidebar.caption(
-        "NSE cash and stock options · Version 4.1\n\nPaper only · Orders disabled"
+        "NSE cash and stock options · Version 4.2\n\nPaper only · Orders disabled"
     )
     st.title(page)
     if page != PAGES[4]:
         st.caption("After close · Weekdays at 5:37 pm IST · Paper research")
+    else:
+        st.caption(
+            "FYERS live quotes · Private sign-in · Paper trading only"
+        )
     doc = unlock()
     if doc is None:
         return
