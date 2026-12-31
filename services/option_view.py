@@ -239,20 +239,11 @@ def monitor(book, expected):
         else:
             quotes = oq.snapshots(provider, keys, selected)
     except fyers.LimitReached:
-        st.warning(
-            "FYERS rate limit reached. Checks are paused. Wait for the limit to reset before resuming."
-        )
-        if st.button("Resume quote checks"):
-            st.session_state["fy_rotation"].paused = False
-            st.rerun()
+        limit_message(st.session_state["fy_rotation"])
         return
     except PermissionError:
         if provider == "FYERS":
-            fyers_view.disconnect()
-            st.session_state["fy_notice"] = (
-                "FYERS rejected this session. Check Market Data access and sign in again."
-            )
-            st.rerun()
+            session_rejected()
         st.warning(
             "Broker session rejected. Check the daily access token and market data subscription in your broker account."
         )
@@ -308,6 +299,115 @@ def monitor(book, expected):
                 st.write(f"{k} · {status} · SL ₹{stop:.2f} · Target ₹{target:.2f}")
 
 
+def quote_choices(master, today):
+    """Build a selector using only unexpired, unambiguous NSE stock options."""
+    groups = {}
+    for (_, stock, expiry, strike, side, lot), contract in master.items():
+        if not contract or expiry < today.isoformat() or strike <= 0 or lot <= 0:
+            continue
+        key = (expiry, strike, side)
+        choices = groups.setdefault(stock, {})
+        choices[key] = None if key in choices else contract
+    return {k: v for k, v in groups.items() if any(v.values())}
+
+
+def quote_check(now, keys):
+    if not st.toggle("Test FYERS quotes"):
+        return
+    st.caption(
+        "Choose a stock option to check once. This does not create a signal or a paper trade."
+    )
+    try:
+        groups = quote_choices(instruments("FYERS", now.date()), now.date())
+    except Exception:
+        st.warning("The public FYERS contract list is unavailable. Try again later.")
+        return
+    if not groups:
+        st.warning("No unexpired stock options found in the FYERS directory.")
+        return
+    stock = st.selectbox(
+        "NSE stock", sorted(groups), index=None, placeholder="Type a stock symbol"
+    )
+    if not stock:
+        return
+    contracts = groups[stock]
+    expiries = sorted({k[0] for k, v in contracts.items() if v})
+    expiry = st.selectbox("Expiry", expiries, key="probe_exp_" + stock)
+    legs = sorted((k[1], k[2]) for k, v in contracts.items() if k[0] == expiry and v)
+    labels = {f"₹{price:g} {kind}": (price, kind) for price, kind in legs}
+    choice = st.selectbox(
+        "Strike and option type",
+        list(labels),
+        index=None,
+        placeholder="Choose a strike and CE or PE",
+        key=f"probe_leg_{stock}_{expiry}",
+    )
+    if not choice:
+        return
+    strike, side = labels[choice]
+    instrument = contracts[(expiry, strike, side)]
+    rotation = st.session_state["fy_rotation"]
+    if rotation.paused:
+        limit_message(rotation)
+        return
+    if not st.button("Check FYERS quote", type="primary"):
+        return
+    try:
+        if not rotation.available():
+            st.info("Wait five seconds between requests, then check again.")
+            return
+        quote = rotation.poll(keys, {"probe": instrument})["probe"]
+    except fyers.LimitReached:
+        limit_message(rotation)
+        return
+    except PermissionError:
+        session_rejected()
+        return
+    except Exception:
+        st.warning("No quote received. Check FYERS Market Data access and retry.")
+        return
+    checked = datetime.now(IST)
+    values = oq.trade_values(quote)
+    if not values or values[0] > checked:
+        st.warning(
+            "No usable trade time and price for this contract. Try an actively traded option."
+        )
+        return
+    stamp, ltp, *_ = values
+    st.write(f"**{stock} · {expiry} · ₹{strike:g} {side}**")
+    st.write(f"Last trade ₹{ltp:,.2f} · {stamp:%d %b %Y, %H:%M:%S} IST")
+    st.caption(f"One-time check at {checked:%H:%M:%S} IST. Tap again for a new price.")
+    if not oq.active(checked):
+        st.info(
+            "FYERS returned a snapshot outside regular trading hours. Live updates remain paused."
+        )
+    elif 0 <= (checked - stamp).total_seconds() <= 30 and oq.active(stamp):
+        st.success(
+            "FYERS quote verified. The last trade was within 30 seconds of this check."
+        )
+    else:
+        st.warning(
+            "FYERS responded, but the last trade was stale at the time of this check."
+        )
+
+
+def session_rejected():
+    fyers_view.disconnect()
+    st.session_state["fy_notice"] = (
+        "FYERS rejected this session. Check Market Data access and sign in again."
+    )
+    st.rerun()
+
+
+def limit_message(rotation):
+    st.warning(
+        "FYERS rate limit reached. Checks are paused. Wait for the limit to reset before resuming."
+    )
+    if st.button("Resume quote checks"):
+        rotation.paused = False
+        st.rerun()
+
+
 def live(book):
     provider, keys = settings()
     ready = book.get("due") and not book.get("error")
@@ -316,8 +416,18 @@ def live(book):
         if st.button("Disconnect FYERS"):
             fyers_view.disconnect()
             st.rerun()
-        if ready:
+        now = datetime.now(IST)
+        has_contracts = book.get("plan") or any(
+            "net" not in p["Swing"] for p in book.get("pairs", [])
+        )
+        if ready and book["due"] == now.date().isoformat() and has_contracts:
             fyers_monitor(book)
+        else:
+            if ready:
+                st.caption(
+                    f"Watchlist date {book['due']} · No automatic checks for this session."
+                )
+            quote_check(now, keys)
     elif provider == "FYERS" and all(fyers_view.config()):
         if notice := st.session_state.pop("fy_notice", None):
             st.warning(notice)
@@ -343,7 +453,7 @@ def live(book):
             "Dhan also offers price alerts. Check that the specific option supports them. Remove unused alerts after the session."
         )
         st.write(
-            "The optional live panel uses your own market data subscription and only checks contracts on today’s list and open swings. It cannot place orders. Keep the dashboard private."
+            "Automatic monitoring covers the saved watchlist and open swings. It cannot place orders. Keep the dashboard private."
         )
         st.link_button(
             "Broker setup guide",
@@ -360,7 +470,7 @@ def render(doc):
     if not book.get("through"):
         if not book.get("error"):
             st.info(
-                "Your saved cash report predates the F&O scanner. The next successful After close run prepares the next session’s watchlist."
+                "No F&O list in this saved report. After close is scheduled for 5:37 pm IST on weekdays. The first successful update prepares the next session’s watchlist."
             )
     else:
         if book.get("due") and not book.get("error"):

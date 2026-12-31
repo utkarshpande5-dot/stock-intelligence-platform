@@ -150,6 +150,9 @@ class Rotation:
         self.checked = {}
         self.paused = False
 
+    def available(self):
+        return not self.paused and monotonic() >= self.next_call
+
     def poll(self, credentials, selected):
         now = monotonic()
         if self.paused:

@@ -136,22 +136,31 @@ def active(now):
     )
 
 
-def assess(p, q, now, held=False):
-    """A breached level is a historical touch. Never suggest chasing a stale print."""
-    if not active(now) or (not held and p["due"] != now.date().isoformat()):
-        return None
+def trade_values(q):
+    """Validate the premium and its exchange timestamp for a quote check or monitor."""
     try:
         stamp = datetime.fromisoformat(q["last_trade_time"])
         stamp = stamp.astimezone(IST) if stamp.tzinfo else stamp.replace(tzinfo=IST)
-        if not active(stamp) or not 0 <= (now - stamp).total_seconds() <= 30:
-            return None
         ltp = float(q["last_price"])
         op, hi, lo = [float(q["ohlc"][k]) for k in ("open", "high", "low")]
         if not all(isfinite(x) and x > 0 for x in (op, hi, lo, ltp)) or not (
             lo <= op <= hi and lo <= ltp <= hi
         ):
             return None
-    except (TypeError, KeyError, ValueError, OverflowError):
+    except (TypeError, KeyError, ValueError, OverflowError, OSError):
+        return None
+    return stamp, ltp, op, hi, lo
+
+
+def assess(p, q, now, held=False):
+    """A breached level is a historical touch. Never suggest chasing a stale print."""
+    if not active(now) or (not held and p["due"] != now.date().isoformat()):
+        return None
+    values = trade_values(q)
+    if not values:
+        return None
+    stamp, ltp, op, hi, lo = values
+    if not 0 <= (now - stamp).total_seconds() <= 30 or not active(stamp):
         return None
     result = dict(ltp=ltp, stamp=stamp.strftime("%H:%M:%S"), statuses=[])
     if held:

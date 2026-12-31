@@ -216,3 +216,78 @@ class FyersTests(TestCase):
             self.assertNotIn("fy_auth", app.session_state)
             self.assertNotIn("fy_rotation", app.session_state)
             self.assertFalse(app.dataframe)
+
+    def test_empty_watchlist_quote_without_paper_entry(self):
+        root = Path(__file__).resolve().parents[1]
+        doc = dict(session="2026-12-30", format=1, rows=[])
+        pwd = "local-only-report-password"
+        with TemporaryDirectory() as folder, patch.object(
+            saved_scan, "FILE", Path(folder) / "report"
+        ), patch.object(fv, "config", return_value=(KEYS[0], "example")), patch.object(
+            ui, "instruments", return_value=q.directory("FYERS", MASTER)
+        ) as master, patch.object(
+            ui, "datetime"
+        ) as clock, patch.object(
+            f, "monotonic"
+        ) as timer, patch.object(
+            f.requests,
+            "get",
+            return_value=response(dict(s="ok", d={INSTRUMENT[0]: DATA})),
+        ) as get:
+            clock.now.return_value = NOW
+            timer.return_value = 100
+            original = saved_scan.pack(doc, pwd)
+            saved_scan.FILE.write_bytes(original)
+            app = AppTest.from_file(str(root / "app.py"), default_timeout=30).run()
+            app.sidebar.radio[0].set_value("F&O scanner").run()
+            self.assertFalse(app.toggle)
+            app.text_input[0].set_value(pwd)
+            app.button[0].click().run()
+            self.assertFalse(app.toggle)
+            app.session_state["fy_auth"] = (*KEYS, f.expiry(NOW))
+            app.session_state["fy_rotation"] = f.Rotation()
+            app.run()
+            self.assertFalse(app.exception)
+            self.assertFalse(master.called)
+            self.assertEqual(app.toggle[0].label, "Test FYERS quotes")
+            app.toggle[0].set_value(True).run()
+            app.selectbox[0].set_value("TEST").run()
+            app.selectbox[2].set_value("₹100 CE").run()
+            self.assertFalse(get.called)
+
+            def check():
+                next(
+                    b for b in app.button if b.label == "Check FYERS quote"
+                ).click().run()
+                self.assertFalse(app.exception)
+
+            check()
+            self.assertEqual(get.call_count, 1)
+            self.assertTrue(any("quote verified" in x.value for x in app.success))
+            self.assertTrue(any("₹10.50" in x.value for x in app.markdown))
+            self.assertNotIn("Triggered", str(app.main))
+            check()
+            self.assertEqual(get.call_count, 1)
+            timer.return_value += 6
+            clock.now.return_value = NOW + timedelta(seconds=31)
+            check()
+            self.assertFalse(app.success)
+            self.assertTrue(any("stale" in x.value for x in app.warning))
+            timer.return_value += 6
+            get.return_value.status_code = 403
+            check()
+            self.assertNotIn("fy_auth", app.session_state)
+            self.assertNotIn("fy_rotation", app.session_state)
+            self.assertFalse(app.toggle)
+            self.assertEqual(saved_scan.FILE.read_bytes(), original)
+            self.assertEqual(app.session_state["unlocked_scan"][1], doc)
+
+    def test_fyers_choices_filter_expired_and_ambiguous_contracts(self):
+        master = q.directory("FYERS", MASTER)
+        self.assertEqual(
+            ui.quote_choices(master, NOW.date())["TEST"][("2027-01-25", 100, "CE")],
+            INSTRUMENT,
+        )
+        self.assertFalse(ui.quote_choices(master, (NOW + timedelta(days=30)).date()))
+        master[("123", "TEST", "2027-01-25", 100, "CE", 250)] = ("NSE:OTHER", "000")
+        self.assertFalse(ui.quote_choices(master, NOW.date()))
