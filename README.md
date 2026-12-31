@@ -1,6 +1,6 @@
-# Stock Intelligence Terminal 4.4
+# Stock Intelligence Terminal 4.5
 
-A private Streamlit dashboard for three independent NSE cash-equity paper portfolios and a separate stock options paper test. The encrypted After close report works without a broker. The [FYERS setup guide](OPTIONS.md) explains how to enable private stock option quotes from your phone. All live feeds are off until configured. The app cannot place orders.
+A private Streamlit dashboard for three independent NSE cash-equity paper portfolios and separate stock option paper tests. The encrypted After close report works without a broker. The [FYERS setup guide](OPTIONS.md) explains how to enable private stock option quotes from your phone. All live feeds are off until configured. The app cannot place orders.
 
 ## Six screens
 
@@ -10,10 +10,16 @@ A private Streamlit dashboard for three independent NSE cash-equity paper portfo
 | Performance | Daily valuations, return, maximum drawdown, dividends, model tax, gross Nifty 500 TRI and CSV export |
 | Trade history | Opening fills, quantities, fees, skipped orders, share changes, dividends, realised profits and CSV export |
 | AI strategy lab | A separate regression tree, chronological test and the last 60 research snapshots |
-| F&O scanner | Calls and puts, entry levels, stops, targets, observed FYERS paper trades and separate daily intraday versus swing results. See the [options guide](OPTIONS.md). |
-| Swing research | A same-start cash comparison, historical consistency checks and three exits on matched stock options. See the [swing study](SWING.md). |
+| F&O scanner | Five-minute Smart Money reversals, original calls and puts, entry levels, stops, targets, observed FYERS paper trades and separate daily intraday versus swing results. See the [options guide](OPTIONS.md). |
+| Swing research | Daily Smart Money, a same-start cash comparison, historical consistency checks and three exits on matched stock options. See the [swing study](SWING.md). |
 
 The previous scanner pages, study menus, sample lists, screeners, provider-specific prototypes and their daily jobs are retired. Earlier versions remain in Git. The first successful 4.0 run retains prior forward records, the ranking journal, regime log and AI rule history inside the encrypted file. It creates three new ₹5,00,000 accounts. Earlier backtests and paper balances have no effect on the starting values.
+
+## Smart Money paper studies
+
+- **Swing research → Smart Money** shows the daily cash test and replay beside the earlier rules. Its account starts with the first new successful 4.5 close.
+- **F&O scanner → Smart Money · 5-minute F&O** runs while the signed-in FYERS tab is active. The scanner checks the stock first. Only a confirmed Strong Low reversal can open a simulated call. Only a confirmed Strong High reversal can open a simulated put. Open the report again after close on the same device to settle timed exits.
+- The Python adaptation of [Smart Money Concepts © LuxAlgo](https://www.luxalgo.com/library/indicator/smart-money-concepts-smc/) in [services/smc.py](services/smc.py) is distributed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). It implements internal breaks and strong swing levels for noncommercial research. The paper entry, sizing and exit rules are specific to this project.
 
 ## Daily operation
 

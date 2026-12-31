@@ -342,7 +342,7 @@ def main():
     st.sidebar.header("Stock Intelligence")
     page = st.sidebar.radio("Workspace", PAGES)
     st.sidebar.caption(
-        "NSE cash and stock options · Version 4.4\n\nPaper only · Orders disabled"
+        "NSE cash and stock options · Version 4.5\n\nPaper only · Orders disabled"
     )
     st.title(page)
     if page != PAGES[4]:

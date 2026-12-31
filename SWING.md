@@ -18,7 +18,7 @@ Compare the two cash simulations on the same calendar, including daily marked eq
 
 ## Reading the screen
 
-Open **Swing research** with the usual report password. Choose **Cash stocks** or **Stock options**. **Paper tracking** starts with the first successful update that supports this study. **Historical replay** contains fixed research results and is available with older unlocked reports. The option arm joins only new fills. If a cash update is missed, the next update settles previously recorded decisions without reconstructing missed signals. A missing holding price or an unresolved change in share units pauses the cash comparison and preserves the saved accounts.
+Open **Swing research** with the usual report password. Choose **Cash stocks**, **Stock options** or **Smart Money**. **Paper tracking** starts with the first successful update that supports this study. **Historical replay** contains fixed research results and is available with older unlocked reports. The option arm joins only new fills. If a cash update is missed, the next update settles previously recorded decisions without reconstructing missed signals. A missing holding price or an unresolved change in share units pauses the cash comparison and preserves the saved accounts.
 
 ### Cash evidence
 
@@ -64,3 +64,16 @@ Each overlapping 63-session window compares marked account values at its endpoin
 | 2024–26 | Pullback | −2.71% | −7.51% | −6.45% | 33.8% | −4.01% |
 
 The same price archive and calendar were reused. Wider-stop replays charged the missing Satyam holding at zero and retained quoted prices across distribution gaps. Crediting selected entitlements can change totals. Both recent wider-stop results are negative on a price-only basis. The study is exploratory and promotion is manual. Daily option-candle comparisons stay separate from the browser's FYERS journal.
+
+## Smart Money cash reversal in version 4.5
+
+Choose **Swing research → Smart Money**. The new ₹5 lakh account adds a bullish internal change of character to the top-60 cash screen. After an internal bearish break, a subsequent close must cross above a confirmed internal high different from the current swing high. A bullish continuation by itself cannot qualify. Record the pivot date, confirmation date, broken level and prior break. Use the same next-open entry, limits, fees and ten-session exit as the original cash tests. Results start at the first new successful close, so dates can differ from the original accounts.
+
+[services/smc.py](services/smc.py) adapts [Smart Money Concepts © LuxAlgo](https://www.luxalgo.com/library/indicator/smart-money-concepts-smc/) for Python under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). The implementation uses 252 completed candles, internal length 5, swing length 50 and no confluence filter. Pivots enter the calculation only on confirmation and each level can break once. Daily prices are normalised for recorded splits and bonuses. Data, history length and rounding can differ from a chart. The [five-minute study](OPTIONS.md) additionally requires a reversal from a prior strong level.
+
+| Period | Closed | Held | Return | Maximum drawdown | Higher slippage | Positive 63-session windows |
+|---|---:|---:|---:|---:|---:|---:|
+| 2013–2023 | 880 | 2 | −8.76% | −19.24% | −21.71% | 38.6% |
+| 2024–2026 | 200 | 1 | −7.12% | −9.15% | −10.35% | 19.2% |
+
+Each replay ends on 29 December of the final year. With estimated ING Vysya merger proceeds added without reinvestment, the earlier result changes to −3.98%. Both samples lost money after estimated costs. Overlapping 63-session results share observations. The data were used for previous research, so these are exploratory results. Five-minute option results are collected separately.

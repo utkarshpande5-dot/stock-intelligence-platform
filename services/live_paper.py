@@ -162,6 +162,7 @@ class Vault:
     def __init__(self, password):
         self.box = saved_scan.cipher(password, b"SIT-FYERS-paper-v1")
         self.rows = None
+        self.five = []
         self.version = ""
         self.previous = ""
         self.blob = ""
@@ -169,7 +170,7 @@ class Vault:
         self.dirty = False
 
     def restore(self, blob):
-        if self.rows is not None and self.rows:
+        if self.rows or self.five:
             raise ValueError("Existing ledger")
         if not blob:
             self.rows = []
@@ -180,6 +181,9 @@ class Vault:
         payload = json.loads(zlib.decompress(self.box.decrypt(encoded.encode("ascii"))))
         if payload["version"] != revision or not isinstance(payload["rows"], list):
             raise ValueError("Unexpected ledger")
+        if not isinstance(payload.get("five", []), list):
+            raise ValueError("Unexpected SMC ledger")
+        self.five = payload.get("five", [])
         self.rows = payload["rows"]
         self.version = revision
         self.blob = blob
@@ -189,7 +193,7 @@ class Vault:
         self.previous = self.version
         self.version = token_hex(16)
         raw = json.dumps(
-            dict(version=self.version, rows=self.rows),
+            dict(version=self.version, rows=self.rows, five=self.five),
             allow_nan=False,
             separators=(",", ":"),
         )

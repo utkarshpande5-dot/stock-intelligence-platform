@@ -5,7 +5,7 @@ import pandas as pd
 import re
 
 
-def assemble(history, seed, events):
+def assemble(history, seed, events, *, structure=None):
     days = pd.DatetimeIndex(sorted(history.date.unique()))
     keys = pd.Index(sorted(history.key.unique()))
     if history.duplicated(["date", "key"]).any() or len(days) < 253:
@@ -132,6 +132,9 @@ def assemble(history, seed, events):
         )
         for j in order
     ]
+    if structure is not None:
+        # Reuse only data already known at this close, in matching share units.
+        structure.update(days=days, keys=keys, high=hi, low=lo, close=cl, units=unit)
     panel = dict(
         days=days, close=adj, opens=op * unit, base=base, flags=flagged, atr=atr
     )

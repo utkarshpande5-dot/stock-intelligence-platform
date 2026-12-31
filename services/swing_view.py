@@ -4,8 +4,8 @@ import pandas as pd
 import streamlit as st
 
 from services.options import matched_swings
-from services.swing import RULES, CAPITAL, drawdown, size, consistency
-from services.swing_history import CASH, ANNUAL, OPTIONS, CONSISTENCY
+from services.swing import RULES, SMC, CAPITAL, drawdown, size, consistency
+from services.swing_history import CASH, ANNUAL, OPTIONS, CONSISTENCY, SMC_REPLAY
 
 
 def table(data, cols=None):
@@ -152,6 +152,10 @@ def cash_forward(accounts):
             f"{missed} missed reviews. Only previously recorded plans could fill."
         )
     rule = st.radio("Inspect cash rule", ["Pullback", "Rank only"], horizontal=True)
+    account_details(accounts, rule)
+
+
+def account_details(accounts, rule):
     b = accounts[rule]
     st.markdown(
         f"**{rule}** · Cash ₹{b['cash']:,.2f} · Realised ₹{sum(h['net'] for h in b['closed']):+,.2f}"
@@ -168,6 +172,10 @@ def cash_forward(accounts):
                     st.write(
                         f"Eligible open ₹{p['price']-a:,.2f} to ₹{p['price']+a:,.2f}"
                     )
+                    if rule == SMC:
+                        st.caption(
+                            f"Internal high ₹{p['level']:,.2f} on {p['pivot_day']} · Confirmed {p['confirmed']} · Prior bearish break {p['prior_break']}"
+                        )
                     model = size(p, p["price"], b["cash"])
                     if model:
                         st.write(
@@ -334,9 +342,82 @@ def option_forward(book):
     )
 
 
+def smc_view(doc):
+    st.subheader("Smart Money · NSE cash")
+    st.write(
+        "A close above a confirmed internal high after a bearish internal break signals a bullish change of character (CHoCH)."
+    )
+    with st.expander("Entry, exit and indicator settings"):
+        st.write(
+            "Take up to two of the top 60 eligible momentum stocks when Nifty 50 closes above its 200-session average. Skip continuations and breaks at the same level as the swing high."
+        )
+        st.write(
+            "Next open within half an ATR of the signal close · Stop at 1.5 ATR · Target twice planned risk after costs · Exit by the tenth close."
+        )
+        st.write(
+            "₹5 lakh paper account · Ten holdings maximum · ₹25,000 per stock · ₹1,250 planned loss per entry. Gaps can exceed the stop."
+        )
+        st.caption(
+            "Adapted from [Smart Money Concepts © LuxAlgo](https://www.luxalgo.com/library/indicator/smart-money-concepts-smc/) under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Python uses 252 completed daily candles, 5/50 structure lengths and no confluence filter. History and data can differ from TradingView."
+        )
+        st.caption(
+            "The five-minute Strong Low and Strong High restrictions apply only in F&O scanner."
+        )
+    forward, replay = st.tabs(["Paper tracking", "Historical replay"])
+    with forward:
+        accounts = doc.get("smc") or {}
+        b = accounts.get(SMC) or {}
+        if accounts.get("error"):
+            st.warning(accounts["error"])
+        if not b.get("daily"):
+            st.info(
+                "Tracking starts at the next successful new close with version 4.5. Historical results are already available under Historical replay."
+            )
+        else:
+            daily = b["daily"]
+            st.write(
+                f"**P&L ₹{daily[-1]['nav']-CAPITAL:+,.2f}** · {len(b['held'])} open · {len(b['closed'])} closed"
+            )
+            st.caption(
+                f"{daily[0]['date']} through {b['through']} · Includes holdings at last close · {sum(d['missed'] for d in daily)} missed reviews"
+            )
+            table([consistency(b)])
+            account_details(accounts, SMC)
+    with replay:
+        st.warning(
+            "The daily SMC rule lost money in both historical periods. It remains a paper test."
+        )
+        period = st.radio(
+            "Replay period", ["2024–26", "2013–23"], horizontal=True, key="smc_range"
+        )
+        rows = [r for r in SMC_REPLAY + CASH if r["Period"] == period]
+        table(rows, ["Rule", "Return %", "Drawdown %", "Higher slip %"])
+        table(rows, ["Rule", "Closed", "Open", "Win %", "Profit factor", "Mean ₹"])
+        st.caption(
+            "Cumulative change on ₹5 lakh through 29 December of the final year. All use the same ten-session limit and estimated charges. Slippage is 0.10% per side, raised to 0.30% in the stress test. Open shares count towards return. No dividends or personal taxes."
+        )
+        r = rows[0]
+        st.write(
+            f"**SMC consistency** · {r['Positive windows %']}% of {r['Windows']:,} overlapping 63-session windows gained. Worst window {r['Worst window %']:+.2f}%."
+        )
+        if period == "2013–23":
+            st.caption(
+                f"The base case values an unpriced ING Vysya holding at zero. Including estimated merger proceeds without reinvestment gives {r['With credits %']:+.2f}%."
+            )
+        st.caption(
+            "Exploratory NSE archive replay. These periods have been used in earlier research. Daily prices cannot validate five-minute option trades."
+        )
+        export(SMC_REPLAY + CASH, "smart_money_cash.csv")
+
+
 def render(doc):
     st.caption(f"Saved report · {doc['session']} · Research only · No orders")
-    market = st.radio("Market", ["Cash stocks", "Stock options"], horizontal=True)
+    market = st.radio(
+        "Market", ["Cash stocks", "Stock options", "Smart Money"], horizontal=True
+    )
+    if market == "Smart Money":
+        smc_view(doc)
+        return
     cash = market == "Cash stocks"
     with st.expander("How the rules work"):
         if cash:

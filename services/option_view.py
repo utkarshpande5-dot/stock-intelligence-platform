@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from services import (
     live_paper as lp,
     live_view as lv,
+    smc_options as so,
     fyers,
     fyers_view,
     option_quotes as oq,
@@ -248,7 +249,24 @@ def monitor(book, expected):
         master = instruments(provider, now.date())
         selected = {p["token"]: v for p in rows if (v := oq.match(master, p))}
         if provider == "FYERS":
-            quotes = st.session_state["fy_rotation"].poll(keys, selected)
+            rotation = st.session_state["fy_rotation"]
+            vault = lv.vault()
+            if so.check_one(
+                rotation,
+                keys,
+                book,
+                master,
+                vault.five,
+                now,
+                clock=lambda: datetime.now(IST),
+            ):
+                vault.dirty = True
+            extra = so.pending(vault.five, book, datetime.now(IST))
+            for contract in extra:
+                ref = oq.match(master, contract)
+                if ref:
+                    selected[contract["token"]] = ref
+            quotes = rotation.poll(keys, selected)
         else:
             quotes = oq.snapshots(provider, keys, selected)
     except fyers.LimitReached:
@@ -282,14 +300,20 @@ def monitor(book, expected):
         rotation = st.session_state["fy_rotation"]
         key = rotation.fresh_key
         if key and key in selected:
-            p = next(p for p in rows if p["token"] == key)
-            if lp.observe(lv.vault().rows, book, p, quotes[key], now):
-                lv.vault().dirty = True
+            p = next((p for p in rows if p["token"] == key), None)
+            if p and lp.observe(vault.rows, book, p, quotes[key], now):
+                vault.dirty = True
+            if so.observe(vault.five, book, key, quotes[key], now):
+                vault.dirty = True
         count = sum(bool(lp.fresh(q, now)) for q in quotes.values())
         if count:
-            st.success(f"Live paper recording · Fresh quotes {count} of {len(rows)}")
+            st.success(
+                f"Live paper recording · Fresh quotes {count} of {len(selected)}"
+            )
         else:
             st.warning("No fresh trades in the last 30 seconds. No new fills.")
+        lv.five_levels(rotation, book)
+        st.markdown("**Original watchlist · Premium triggers**")
         st.caption(
             "Keep this tab visible and your phone awake. Polling can miss price moves."
         )
@@ -510,7 +534,7 @@ def live(book):
     if provider == "FYERS":
         if not monitoring:
             lv.journal(book, datetime.now(IST))
-        with st.expander("How live paper fills work"):
+        with st.expander("How the original watchlist fills work"):
             st.write(
                 "Each new FYERS trade observed within 30 seconds can trigger one simulated lot. Skip an opening gap or a first observed trigger above the cap. Only later prints can hit a stop or target. No fills are inferred from earlier highs or lows."
             )

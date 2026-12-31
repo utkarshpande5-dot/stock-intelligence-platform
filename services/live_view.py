@@ -5,7 +5,7 @@ from copy import deepcopy
 
 import pandas as pd
 import streamlit as st
-from services import live_paper as lp
+from services import live_paper as lp, smc_options as so
 from services.options import STYLES
 
 storage = st.components.v2.component(
@@ -134,12 +134,17 @@ def journal(book, now):
     v = vault()
     if v is None or v.rows is None:
         return
+    before = deepcopy(v.five)
+    so.reconcile(v.five, book, now)
+    if before != v.five:
+        v.dirty = True
     snapshot()
-    st.subheader("Live paper results")
+    five_results(v.five, now)
+    st.subheader("Original watchlist · Live paper results")
     st.caption(
         "Saved on this browser and device. Keep a backup before clearing site data or changing devices. No broker orders."
     )
-    if not v.rows:
+    if not v.rows and not v.five:
         st.info(
             "No fresh watchlist trades recorded here yet. Manual quote tests never create entries."
         )
@@ -202,6 +207,14 @@ def journal(book, now):
                 else:
                     st.caption("No completed pairs without a gap flag.")
     frame = pd.DataFrame(events(v.rows))
+    if not frame.empty:
+        regular_history(frame)
+    else:
+        st.caption("No observations in the original strategy yet.")
+    backup(v)
+
+
+def regular_history(frame):
     with st.expander("Daily net P&L and observed trades"):
         done = frame.dropna(subset=["Net ₹"])
         if len(done):
@@ -218,6 +231,9 @@ def journal(book, now):
             "text/csv",
             on_click="ignore",
         )
+
+
+def backup(v):
     st.download_button(
         "Save encrypted backup",
         v.blob.encode("ascii"),
@@ -260,3 +276,147 @@ def card(p, quote, now, matched):
             st.write("Intraday · Awaiting official close")
         else:
             st.write(f"{k} · SL ₹{leg['stop']:.2f} · Target ₹{leg['target']:.2f}")
+
+
+def five_levels(rotation, book):
+    st.markdown("**Smart Money · 5-minute stock levels**")
+    rows = []
+    for p in book["plan"]:
+        state = rotation.charts.get(p["symbol"], {})
+        label = {1: "Strong Low", -1: "Strong High"}.get(state.get("bias"), "—")
+        rows.append(
+            {
+                "Stock": p["symbol"],
+                "Closed IST": state["end"].strftime("%H:%M") if state else "—",
+                "Structure": label,
+                "Level ₹": state.get("current_level"),
+                "Check": state.get("state", "Awaiting 5-minute close"),
+            }
+        )
+    if rows:
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+        st.caption(
+            "Last completed stock candles in IST. A level can move after a rejection. The journal preserves the level tested."
+        )
+    else:
+        st.caption("No new underlying stocks on this watchlist.")
+
+
+def five_results(rows, now):
+    st.subheader("Smart Money · 5-minute F&O")
+    st.write("**Strong Low → long call** · **Strong High → long put**")
+    with st.expander("How the five-minute test works"):
+        st.write(
+            "The stock must touch or sweep a prior strong level and close back inside. "
+            "An internal change of character (CHoCH) must confirm on that candle or the next two, "
+            "in the same session, with the swing direction intact. Weak or unknown levels are ignored."
+        )
+        st.caption(
+            "Strong Low is the running low in a bullish swing. Strong High is the running high in a bearish swing. A stock must close back above the low or below the high. This test never writes options."
+        )
+        st.write(
+            "The scanner checks completed five-minute bars on today’s watchlist stocks. "
+            "It uses the saved strike and expiry, choosing CE or PE from the reversal. "
+            "The first fresh premium after detection must arrive within 90 seconds of the candle close. "
+            "At most one simulated lot per stock per day, ₹2 minimum premium and ₹40,000 maximum cost."
+        )
+        st.write(
+            "20% premium stop · 2R target after costs · Official close if still open. "
+            "Allow 0.5% slippage per side and estimated fees. Timing gaps may miss stops and targets."
+        )
+        st.caption(
+            "Adapted from [Smart Money Concepts © LuxAlgo](https://www.luxalgo.com/library/indicator/smart-money-concepts-smc/) "
+            "under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). "
+            "Python calculation with 252 closed bars and 5/50 structure lengths. Chart history can differ."
+        )
+    if not rows:
+        st.caption(
+            "No confirmed reversals saved in this browser yet. Checks run alongside the original FYERS monitor."
+        )
+        return
+    trades = []
+    for row in reversed(rows):
+        leg = row.get("leg", {})
+        status = leg.get("reason") or row.get("skip")
+        if not status:
+            status = "Awaiting print"
+            if leg:
+                status = (
+                    "Open"
+                    if now.date().isoformat() == row["due"]
+                    and now.hour * 60 + now.minute < 930
+                    else "Awaiting official close"
+                )
+        trades.append(
+            {
+                "Date": row["due"],
+                "IST": row["signal"][11:16],
+                "Stock": row["symbol"],
+                "Side": row["kind"],
+                "Strike": row["strike"],
+                "Status": status,
+                "Net ₹": leg.get("net"),
+                "Tested": "Strong Low" if row["kind"] == "CE" else "Strong High",
+                "Level ₹": row["level"],
+                "CHoCH ₹": row["broken"],
+                "Stock close ₹": row["stock"],
+                "Entry ₹": leg.get("entry"),
+                "Stop ₹": leg.get("stop"),
+                "Target ₹": leg.get("target"),
+                "Exit ₹": leg.get("exit"),
+                "Costs ₹": leg.get("costs"),
+                "Close friction ₹": leg.get("close_friction"),
+                "Expiry": row["expiry"],
+                "Lot": row["lot"],
+                "Touch bar IST": row["touch"],
+                "Internal pivot IST": row.get("pivot"),
+                "Prior break IST": row.get("previous"),
+                "Detected IST": row["detected"],
+                "Entry print IST": row.get("entry_print"),
+                "Exit observed IST": leg.get("observed"),
+                "Exit print IST": leg.get("trade_time"),
+                "Ban check": row.get("ban"),
+                "Gap flag": row["partial"],
+            }
+        )
+    closed = [t for t in trades if t["Net ₹"] is not None]
+    if closed:
+        net = sum(t["Net ₹"] for t in closed)
+        rate = sum(t["Net ₹"] > 0 for t in closed) / len(closed)
+        st.write(f"**Net ₹{net:+,.2f}** · {len(closed)} closed · {rate:.1%} profitable")
+    if any(t["Gap flag"] or t["Ban check"] != "Verified" for t in trades):
+        st.warning(
+            "Some records have observation gaps or unverified ban checks. See the export for details."
+        )
+    for t in trades:
+        if t["Status"] in ("Open", "Awaiting print", "Awaiting official close"):
+            with st.container(border=True):
+                st.write(
+                    f"**{t['Stock']} · ₹{t['Strike']:g} {t['Side']}** · {t['Expiry']} expiry · {t['Status']}"
+                )
+                st.write(
+                    f"{t['Tested']} ₹{t['Level ₹']:,.2f} · CHoCH at {t['IST']} IST"
+                )
+                if t["Entry ₹"] is not None:
+                    st.write(
+                        f"Entry ₹{t['Entry ₹']:.2f} · Stop ₹{t['Stop ₹']:.2f} · Target ₹{t['Target ₹']:.2f}"
+                    )
+    with st.expander("Five-minute paper trades and daily P&L"):
+        if closed:
+            st.dataframe(
+                pd.DataFrame(closed)
+                .pivot_table(
+                    index="Date", columns="Side", values="Net ₹", aggfunc="sum"
+                )
+                .sort_index(ascending=False),
+                width="stretch",
+            )
+        frame = pd.DataFrame(trades)
+        st.dataframe(frame, hide_index=True, width="stretch")
+        st.download_button(
+            "Export five-minute CSV",
+            frame.to_csv(index=False).encode("utf-8-sig"),
+            "smc-five-minute.csv",
+            "text/csv",
+            on_click="ignore",
+        )

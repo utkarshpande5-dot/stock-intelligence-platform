@@ -9,6 +9,7 @@ import pandas as pd
 from services.portfolio import BUY, SELL, CAPITAL, SLIP, following
 
 RULES = ("Rank only", "Pullback")
+SMC = "SMC reversal"
 SALE_FEE = 15.93
 
 
@@ -113,7 +114,7 @@ def exit_price(h, bar, *, wide=False):
 def advance(book, rule, day, bars, actions, choices, due, slip=SLIP, *, wide=False):
     """Settle only saved plans. None for choices means the review was missed."""
     stamp = day.isoformat()
-    if rule not in RULES or (book["through"] and stamp <= book["through"]):
+    if rule not in (*RULES, SMC) or (book["through"] and stamp <= book["through"]):
         raise ValueError("Unexpected swing session")
     for k, h in book["held"].items():
         event = actions.get(k, {})
@@ -187,17 +188,22 @@ def advance(book, rule, day, bars, actions, choices, due, slip=SLIP, *, wide=Fal
             break
         if item["key"] in used or (rule == "Pullback" and not item["reversal"]):
             continue
+        if rule == SMC and "level" not in item:
+            continue
         used.add(item["key"])
         book["plan"].append(dict(**item, signal=stamp, due=due.isoformat()))
 
 
-def update_cash(previous, day, history, events, index, ranked, *, wide=False):
+def update_cash(
+    previous, day, history, events, index, ranked, *, wide=False, structure=None
+):
+    rules = (SMC,) if structure is not None else RULES
     accounts = deepcopy(previous or {})
     accounts.pop("error", None)
     if not accounts:
-        accounts = {rule: blank() for rule in RULES}
-    last = accounts[RULES[0]]["through"]
-    if any(accounts[r]["through"] != last for r in RULES) or (
+        accounts = {rule: blank() for rule in rules}
+    last = accounts[rules[0]]["through"]
+    if any(accounts[r]["through"] != last for r in rules) or (
         last and last > day.isoformat()
     ):
         raise ValueError("Mismatched cash swing reports")
@@ -219,7 +225,11 @@ def update_cash(previous, day, history, events, index, ranked, *, wide=False):
             for r in frame.itertuples()
         }
         choices = select(history, events, ranked, index) if start == day else None
-        for rule in RULES:
+        if structure is not None and choices:
+            from services.smc import shortlist
+
+            choices = shortlist(start, choices, **structure)
+        for rule in rules:
             advance(
                 accounts[rule],
                 rule,

@@ -43,7 +43,8 @@ def build(previous, d, feed):
         day = following(day)
     history, seed, events, index = feed.collect(d)
     quotes = day_quotes(history, days)
-    ranked, panel = assemble(history, seed, events)
+    structure = {}
+    ranked, panel = assemble(history, seed, events, structure=structure)
     # A missing rank universe must never be mistaken for a decision to liquidate.
     if not ranked:
         raise ValueError("No eligible universe")
@@ -91,6 +92,17 @@ def build(previous, d, feed):
         trial["error"] = (
             "Matched cash study paused. Previous balances retained. Check prices and corporate actions."
         )
+    try:
+        from services.swing import update_cash
+
+        smc = update_cash(
+            previous.get("smc"), d, history, events, index, ranked, structure=structure
+        )
+    except Exception:
+        smc = dict(previous.get("smc") or {})
+        smc["error"] = (
+            "SMC test paused. Check prices and share events. Earlier balances were retained."
+        )
     history = list(previous.get("lab_history", []))
     try:
         from services.lab import research
@@ -118,6 +130,7 @@ def build(previous, d, feed):
         books=books,
         options=options,
         swings=swings,
+        smc=smc,
         swing_trial=trial,
         tri=tri,
         lab=lab,

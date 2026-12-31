@@ -267,6 +267,19 @@ def settle_day(book, day, chain):
                     **{k: plan[k] for k in KEYS + ["lot", "token", "due"]}, close=close
                 )
             )
+    # A five-minute stock reversal can use the other side at the same strike.
+    # Save an independent official mark. The journal still checks the exact ID.
+    for plan in book["plan"]:
+        other = dict(plan, kind="PE" if plan["kind"] == "CE" else "CE")
+        bar = lookup.get(contract(other))
+        if bar is not None and bar.lot == plan["lot"]:
+            marks.setdefault(stamp, []).append(
+                dict(
+                    **{k: other[k] for k in KEYS + ["lot", "due"]},
+                    token=str(int(bar.token)),
+                    close=float(bar.close),
+                )
+            )
     for pair in book["pairs"]:
         swing = pair["Swing"]
         if "net" not in swing:

@@ -1,4 +1,4 @@
-"""FYERS individual non-trading app. Login exchange and market depth only."""
+"""FYERS individual non-trading app. Login exchange and market data only."""
 
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -166,6 +166,8 @@ class Rotation:
     def __init__(self):
         self.next_call = 0
         self.quotes = {}
+        self.charts = {}
+        self.next_history = 0
         self.checked = {}
         self.paused = False
 
@@ -189,3 +191,42 @@ class Rotation:
                 self.paused = True
                 raise
         return {k: self.quotes.get(v) for k, v in selected.items()}
+
+
+def five_minute(credentials, symbol, boundary):
+    """One stock history query. The last requested bar starts before the boundary."""
+    import re
+
+    if not re.fullmatch(r"[A-Z0-9&.\-]{1,30}", symbol):
+        raise ValueError("Invalid equity")
+    app_id, token = credentials
+    response = requests.get(
+        "https://api-t1.fyers.in/data/history",
+        params=dict(
+            symbol=f"NSE:{symbol}-EQ",
+            resolution="5",
+            date_format="0",
+            range_from=str(int((boundary - timedelta(days=12)).timestamp())),
+            range_to=str(int(boundary.timestamp()) - 1),
+            cont_flag="0",
+        ),
+        headers={
+            "Authorization": f"{app_id}:{token}",
+            "version": "3",
+            "Content-Type": "application/json",
+        },
+        timeout=(3, 5),
+        allow_redirects=False,
+    )
+    if response.status_code == 429:
+        raise LimitReached()
+    if response.status_code in (401, 403):
+        raise PermissionError()
+    data = response.json()
+    if data.get("code") == -429:
+        raise LimitReached()
+    if data.get("code") in (-8, -15, -16, -17):
+        raise PermissionError()
+    if response.status_code != 200 or data.get("s") != "ok":
+        raise ValueError("Stock candles unavailable")
+    return data["candles"]
