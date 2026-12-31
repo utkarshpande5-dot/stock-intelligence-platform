@@ -2,7 +2,13 @@
 
 from datetime import datetime, date
 from zoneinfo import ZoneInfo
-from services import fyers, fyers_view, option_quotes as oq
+from services import (
+    live_paper as lp,
+    live_view as lv,
+    fyers,
+    fyers_view,
+    option_quotes as oq,
+)
 
 import pandas as pd
 import streamlit as st
@@ -87,7 +93,7 @@ def plans(book):
 
 
 def ledger(book):
-    st.subheader("Intraday vs swing")
+    st.subheader("After-close simulation · Intraday vs swing")
     rows = comparison(book)
     matched = rows[0]["Pairs"]
     pending = len(book["pairs"]) - matched
@@ -199,7 +205,10 @@ def settings():
 
 @st.fragment(run_every=5)
 def fyers_monitor(book):
+    if not fyers_view.current(book):
+        return
     monitor(book, "FYERS")
+    lv.journal(book, datetime.now(IST))
 
 
 @st.fragment(run_every=10)
@@ -215,22 +224,26 @@ def monitor(book, expected):
     if provider != expected or not all(keys):
         st.rerun()
     if not oq.active(now) or book["due"] != now.date().isoformat():
-        st.info("Outside this watchlist’s regular trading session. Live checks paused.")
+        if now.date().isoformat() == book["due"] and now.hour * 60 + now.minute < 555:
+            st.info(
+                "Ready for 9:15 am IST. Leave this scanner open and your phone awake."
+            )
+        else:
+            st.info(
+                "Outside this watchlist’s regular trading session. Live checks paused."
+            )
         return
     carry = [p for p in book["pairs"] if "net" not in p["Swing"]]
     rows = book["plan"] + carry
+    recording = provider == "FYERS" and lv.ready()
+    if recording:
+        rows = lp.watch(lv.vault().rows, book, now.date().isoformat())
     if not rows:
-        st.caption("No contracts to monitor.")
+        st.info("No eligible contracts to monitor for this session.")
         return
-    if provider == "FYERS":
-        all_contracts = "Rotate through all contracts"
-        focus = st.selectbox(
-            "Follow a contract",
-            [all_contracts] + [name(p) for p in rows],
-            key="fy_priority_" + book["due"],
-        )
-        if focus != all_contracts:
-            rows = [p for p in rows if name(p) == focus]
+    if provider == "FYERS" and not recording:
+        st.warning("Automatic checks paused until the live paper journal is ready.")
+        return
     try:
         master = instruments(provider, now.date())
         selected = {p["token"]: v for p in rows if (v := oq.match(master, p))}
@@ -265,17 +278,45 @@ def monitor(book, expected):
         st.caption(
             f"{provider} · Checked at {now:%H:%M:%S} IST · Every 10 seconds while this page is open."
         )
-    st.caption(
-        "A price touch may have occurred earlier. Keep this tab visible and your phone awake for live checks."
-    )
+    if recording:
+        rotation = st.session_state["fy_rotation"]
+        key = rotation.fresh_key
+        if key and key in selected:
+            p = next(p for p in rows if p["token"] == key)
+            if lp.observe(lv.vault().rows, book, p, quotes[key], now):
+                lv.vault().dirty = True
+        count = sum(bool(lp.fresh(q, now)) for q in quotes.values())
+        if count:
+            st.success(f"Live paper recording · Fresh quotes {count} of {len(rows)}")
+        else:
+            st.warning("No fresh trades in the last 30 seconds. No new fills.")
+        st.caption(
+            "Keep this tab visible and your phone awake. Polling can miss price moves."
+        )
+    else:
+        st.caption(
+            "Daily range reference only. A price touch may have occurred earlier."
+        )
     if book["ban"] != "Verified":
         st.warning(
             "The trading ban list is unverified. These levels are for simulation only."
         )
+    if recording and len(rows) > 1:
+        focus = st.selectbox(
+            "Show contracts",
+            ["All contracts"] + [name(p) for p in rows],
+            key="fy_priority_" + book["due"],
+            help="The scanner continues to check all contracts.",
+        )
+        if focus != "All contracts":
+            rows = [p for p in rows if name(p) == focus]
     for p in rows:
-        result = oq.assess(p, quotes.get(p["token"]), now, "Swing" in p)
         with st.container(border=True):
             st.markdown(f"**{name(p)}**")
+            if recording:
+                lv.card(p, quotes.get(p["token"]), now, p["token"] in selected)
+                continue
+            result = oq.assess(p, quotes.get(p["token"]), now, "Swing" in p)
             if p["token"] not in selected:
                 st.caption("Contract details could not be verified. Signal withheld.")
                 continue
@@ -420,29 +461,32 @@ def limit_message(rotation):
 def live(book):
     provider, keys = settings()
     ready = book.get("due") and not book.get("error")
+    if provider == "FYERS":
+        lv.start(book)
+        st.subheader("Live paper trading")
+        st.caption(
+            "Automatic during the regular session after FYERS sign-in. Use one tab on the same browser each day."
+        )
+    monitoring = False
     if provider == "FYERS" and all(keys):
         st.write("**FYERS signed in** · Market data only")
         now = datetime.now(IST)
         rotation = st.session_state["fy_rotation"]
-        with st.container(border=True):
-            if rotation.paused:
-                limit_message(rotation)
-            else:
-                quote_check(now, keys)
         if st.button("Disconnect FYERS"):
             fyers_view.disconnect()
             st.rerun()
         if rotation.paused:
-            return
-        has_contracts = book.get("plan") or any(
-            "net" not in p["Swing"] for p in book.get("pairs", [])
-        )
-        if ready and book["due"] == now.date().isoformat() and has_contracts:
-            fyers_monitor(book)
-        elif ready:
-            st.caption(
-                f"Watchlist date {book['due']} · No automatic checks for this session."
-            )
+            limit_message(rotation)
+        else:
+            if ready and book["due"] == now.date().isoformat():
+                monitoring = True
+                fyers_monitor(book)
+            elif ready:
+                st.info(
+                    f"Watchlist date {book['due']} · No automatic checks for this session."
+                )
+            with st.expander("Test FYERS quotes and inspect a stock option"):
+                quote_check(now, keys)
     elif provider == "FYERS" and all(fyers_view.config()):
         if notice := st.session_state.pop("fy_notice", None):
             st.warning(notice)
@@ -463,6 +507,19 @@ def live(book):
             "Live quotes off. The daily paper test runs without a broker connection."
         )
         fyers_view.setup()
+    if provider == "FYERS":
+        if not monitoring:
+            lv.journal(book, datetime.now(IST))
+        with st.expander("How live paper fills work"):
+            st.write(
+                "Each new FYERS trade observed within 30 seconds can trigger one simulated lot. Skip an opening gap or a first observed trigger above the cap. Only later prints can hit a stop or target. No fills are inferred from earlier highs or lows."
+            )
+            st.write(
+                "Use 0.5% slippage each way and estimated charges. The intraday stop is 20% and the three-session swing stop is 30%. Both target twice the planned loss. Timed exits use official prices from the next successful closing report covering the due date."
+            )
+            st.caption(
+                "Gaps and stale quotes can hide exits. A gap flag also covers late starts and early disconnections. A missing close stays unresolved. Results assume last traded prices, without checking executable size. The separate after-close simulation uses daily candles."
+            )
     with st.expander("Phone alerts and optional broker setup"):
         st.write(
             "For a free Kite notification, open the exact option and tap Set alert. Choose a simple alert with last traded price at or above the trigger. Check the opening gap separately. Avoid order triggers."

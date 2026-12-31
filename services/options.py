@@ -217,20 +217,22 @@ def settle(leg, bar, day, entry_trigger=None):
     elif leg["held"] >= leg["sessions"]:
         price, reason = bar.close, "Official close"
     if price is not None:
-        # Keep the exchange closing price exact. Model exit friction separately.
-        fill = float(price) if reason == "Official close" else down(price * (1 - SLIP))
-        result = pnl(leg["entry"], fill, leg["lot"])
-        friction = (
-            round(fill * leg["lot"] * SLIP, 2) if reason == "Official close" else 0
-        )
-        leg.update(result)
-        leg.update(
-            exit=fill,
-            reason=reason,
-            end=day.isoformat(),
-            close_friction=friction,
-            net=round(result["net"] - friction, 2),
-        )
+        finish(leg, price, day, reason)
+
+
+def finish(leg, price, day, reason):
+    # Keep the exchange closing price exact. Model exit friction separately.
+    fill = float(price) if reason == "Official close" else down(price * (1 - SLIP))
+    result = pnl(leg["entry"], fill, leg["lot"])
+    friction = round(fill * leg["lot"] * SLIP, 2) if reason == "Official close" else 0
+    leg.update(result)
+    leg.update(
+        exit=fill,
+        reason=reason,
+        end=day.isoformat(),
+        close_friction=friction,
+        net=round(result["net"] - friction, 2),
+    )
 
 
 def settle_day(book, day, chain):
@@ -245,6 +247,26 @@ def settle_day(book, day, chain):
             raise ValueError("Contract missing or adjusted")
         return b
 
+    # Save the first and third official closes for the independent observed
+    # fills. A daily-bar position can exit before the live paper position.
+    pending = book.get("awaiting_marks", []) + book["plan"]
+    book["awaiting_marks"] = []
+    marks = book.setdefault("closing_marks", {})
+    for plan in pending:
+        last = following(following(date.fromisoformat(plan["due"])))
+        if day < last:
+            book["awaiting_marks"].append(plan)
+        if stamp == plan["due"] or day == last:
+            try:
+                close = float(quote(plan).close)
+            except ValueError:
+                # Missing carry marks cannot invalidate unrelated accounts.
+                continue
+            marks.setdefault(stamp, []).append(
+                dict(
+                    **{k: plan[k] for k in KEYS + ["lot", "token", "due"]}, close=close
+                )
+            )
     for pair in book["pairs"]:
         swing = pair["Swing"]
         if "net" not in swing:

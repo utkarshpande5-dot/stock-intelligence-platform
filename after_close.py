@@ -80,6 +80,17 @@ def build(previous, d, feed):
             "The cash swing comparison is paused. Check session prices and share events. "
             "Earlier records have been retained."
         )
+    try:
+        from services.swing import update_trial
+
+        trial = update_trial(
+            previous.get("swing_trial"), d, history, events, index, ranked
+        )
+    except Exception:
+        trial = dict(previous.get("swing_trial") or {})
+        trial["error"] = (
+            "Matched cash study paused. Previous balances retained. Check prices and corporate actions."
+        )
     history = list(previous.get("lab_history", []))
     try:
         from services.lab import research
@@ -107,6 +118,7 @@ def build(previous, d, feed):
         books=books,
         options=options,
         swings=swings,
+        swing_trial=trial,
         tri=tri,
         lab=lab,
         lab_history=history[-60:],
@@ -145,7 +157,20 @@ if __name__ == "__main__":
         if os.getenv("MANUAL_SCOPE") in ("starter", "watchlist"):
             print("Small-universe previews are retired. Existing state preserved.")
         else:
-            result = run(now, os.environ["SCAN_PASSWORD"])
+            # A delayed public file previously left the following day without a list.
+            # Retry transient transport failures only. Never relax data validation.
+            from requests import RequestException
+            from time import sleep
+
+            for attempt in range(3):
+                try:
+                    result = run(now, os.environ["SCAN_PASSWORD"])
+                    break
+                except RequestException:
+                    if attempt == 2:
+                        raise
+                    print("Public market data request failed. Retrying.", flush=True)
+                    sleep(90 * (attempt + 1))
             print(
                 "Encrypted paper portfolios updated."
                 if result

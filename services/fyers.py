@@ -170,6 +170,7 @@ class Rotation:
         self.paused = False
 
     def poll(self, credentials, selected):
+        self.fresh_key = None
         now = monotonic()
         if self.paused:
             raise LimitReached()
@@ -183,6 +184,7 @@ class Rotation:
             self.quotes.pop(contract, None)
             try:
                 self.quotes[contract] = depth(credentials, contract)
+                self.fresh_key = key
             except LimitReached:
                 self.paused = True
                 raise

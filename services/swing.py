@@ -62,7 +62,7 @@ def select(history, events, ranked, index):
     return out
 
 
-def size(plan, opening, cash=CAPITAL, slip=SLIP):
+def size(plan, opening, cash=CAPITAL, slip=SLIP, *, wide=False):
     """Risk includes buy and sell charges, slippage and the per-disposal fee."""
     if (
         not isfinite(opening)
@@ -71,7 +71,7 @@ def size(plan, opening, cash=CAPITAL, slip=SLIP):
     ):
         return None
     entry = opening * (1 + slip)
-    stop = entry - 1.5 * plan["atr"]
+    stop = entry - (3 if wide else 1.5) * plan["atr"]
     buy = entry * (1 + BUY)
     sell = (1 - slip) * (1 - SELL)
     unit = buy - stop * sell
@@ -96,7 +96,7 @@ def valid(bar):
     )
 
 
-def exit_price(h, bar):
+def exit_price(h, bar, *, wide=False):
     if bar["open"] <= h["stop"]:
         return bar["open"], "Gap below stop", False
     if bar["open"] >= h["target"]:
@@ -105,12 +105,12 @@ def exit_price(h, bar):
         return h["stop"], "Stop", bar["high"] >= h["target"]
     if bar["high"] >= h["target"]:
         return h["target"], "Target", False
-    if h["sessions"] >= 10:
-        return bar["close"], "10th close", False
+    if h["sessions"] >= (30 if wide else 10):
+        return bar["close"], "30th close" if wide else "10th close", False
     return None, None, False
 
 
-def advance(book, rule, day, bars, actions, choices, due, slip=SLIP):
+def advance(book, rule, day, bars, actions, choices, due, slip=SLIP, *, wide=False):
     """Settle only saved plans. None for choices means the review was missed."""
     stamp = day.isoformat()
     if rule not in RULES or (book["through"] and stamp <= book["through"]):
@@ -145,7 +145,7 @@ def advance(book, rule, day, bars, actions, choices, due, slip=SLIP):
         elif not bar or not isfinite(bar["open"]) or bar["open"] <= 0:
             reason = "No opening print"
         else:
-            details = size(p, bar["open"], book["cash"], slip)
+            details = size(p, bar["open"], book["cash"], slip, wide=wide)
             if details:
                 if not valid(bar):
                     raise ValueError("Incomplete bar after entry")
@@ -158,7 +158,7 @@ def advance(book, rule, day, bars, actions, choices, due, slip=SLIP):
         bar = bars[k]
         h["sessions"] += 1
         h["mark"] = bar["close"]
-        price, reason, ambiguous = exit_price(h, bar)
+        price, reason, ambiguous = exit_price(h, bar, wide=wide)
         if price is not None:
             sale = price * (1 - slip)
             proceeds = sale * h["qty"] * (1 - SELL) - SALE_FEE
@@ -191,7 +191,7 @@ def advance(book, rule, day, bars, actions, choices, due, slip=SLIP):
         book["plan"].append(dict(**item, signal=stamp, due=due.isoformat()))
 
 
-def update_cash(previous, day, history, events, index, ranked):
+def update_cash(previous, day, history, events, index, ranked, *, wide=False):
     accounts = deepcopy(previous or {})
     accounts.pop("error", None)
     if not accounts:
@@ -221,7 +221,14 @@ def update_cash(previous, day, history, events, index, ranked):
         choices = select(history, events, ranked, index) if start == day else None
         for rule in RULES:
             advance(
-                accounts[rule], rule, start, bars, events.get(start, {}), choices, due
+                accounts[rule],
+                rule,
+                start,
+                bars,
+                events.get(start, {}),
+                choices,
+                due,
+                wide=wide,
             )
         start = due
     return accounts
@@ -234,3 +241,45 @@ def drawdown(book):
         peak = max(peak, row["nav"])
         worst = min(worst, row["nav"] / peak - 1)
     return worst
+
+
+def update_trial(previous, day, history, events, index, ranked):
+    """Four fresh accounts. Commit a complete comparison or leave all four intact."""
+    old = previous or {}
+    books = {
+        name: update_cash(
+            old.get(name),
+            day,
+            history,
+            events,
+            index,
+            ranked,
+            wide=(name == "30 sessions"),
+        )
+        for name in ("10 sessions", "30 sessions")
+    }
+    paths = [
+        [x["date"] for x in account["daily"]]
+        for arm in books.values()
+        for account in arm.values()
+    ]
+    if not all(p == paths[0] for p in paths):
+        raise ValueError("Unmatched trial dates")
+    return books
+
+
+def consistency(book):
+    nav = [CAPITAL] + [x["nav"] for x in book["daily"]]
+    changes = [end / start - 1 for start, end in zip(nav, nav[63:])]
+    return {
+        "Return %": round(100 * (nav[-1] / CAPITAL - 1), 2),
+        "Drawdown %": round(100 * drawdown(book), 2),
+        "Closed": len(book["closed"]),
+        "Windows": len(changes),
+        "Positive windows %": (
+            round(100 * sum(x > 0 for x in changes) / len(changes), 1)
+            if changes
+            else None
+        ),
+        "Worst window %": round(100 * min(changes), 2) if changes else None,
+    }

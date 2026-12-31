@@ -175,8 +175,12 @@ class FyersTests(TestCase):
         ) as post, patch.object(
             f.requests,
             "get",
-            return_value=response(dict(s="ok", d={INSTRUMENT[0]: DATA})),
-        ) as get:
+            return_value=response(
+                dict(s="ok", d={INSTRUMENT[0]: dict(DATA, ltp=10.1)})
+            ),
+        ) as get, patch.object(
+            ui.lv, "storage", return_value=Mock(initial="empty", problem=None)
+        ):
             when.now.return_value = clock.now.return_value = NOW
             saved_scan.FILE.write_bytes(saved_scan.pack(doc, pwd))
             app = tab().run()
@@ -209,6 +213,8 @@ class FyersTests(TestCase):
             self.assertEqual(post.call_count, 1)
             self.assertEqual(get.call_count, 1)
             self.assertTrue(any("Triggered" in m.value for m in app.markdown))
+            self.assertEqual(len(app.session_state["paper_vault"].rows), 1)
+            self.assertNotIn("TEST", app.session_state["paper_vault"].blob)
             self.assertFalse(app.toggle)
             self.assertEqual(app.button(key="fy_test").label, "Test FYERS quotes")
             self.assertIn("NSE stock", [x.label for x in app.selectbox])
@@ -226,6 +232,7 @@ class FyersTests(TestCase):
             self.assertFalse(app.exception)
             self.assertNotIn("fy_auth", app.session_state)
             self.assertNotIn("fy_rotation", app.session_state)
+            self.assertNotIn("paper_vault", app.session_state)
             self.assertFalse(app.dataframe)
 
     def test_empty_watchlist_quote_without_paper_entry(self):
@@ -308,6 +315,7 @@ class FyersTests(TestCase):
             check()
             self.assertNotIn("fy_auth", app.session_state)
             self.assertNotIn("fy_rotation", app.session_state)
+            self.assertFalse(app.session_state["paper_vault"].rows)
             self.assertNotIn("fy_test", [b.key for b in app.button])
             self.assertEqual(saved_scan.FILE.read_bytes(), original)
             self.assertEqual(app.session_state["unlocked_scan"][1], doc)

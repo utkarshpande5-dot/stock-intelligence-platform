@@ -4,8 +4,8 @@ import pandas as pd
 import streamlit as st
 
 from services.options import matched_swings
-from services.swing import RULES, CAPITAL, drawdown, size
-from services.swing_history import CASH, ANNUAL, OPTIONS
+from services.swing import RULES, CAPITAL, drawdown, size, consistency
+from services.swing_history import CASH, ANNUAL, OPTIONS, CONSISTENCY
 
 
 def table(data, cols=None):
@@ -59,6 +59,22 @@ def cash_history():
         "Historical NSE prices from the project archive and daily exchange files. Data revisions and daily fills can affect results. These periods were available during earlier research."
     )
     export(CASH, "cash_replay.csv")
+    st.subheader("Would a wider stop and longer hold help?")
+    st.caption(
+        "Same entry rules and risk limits. The alternative uses a 3 ATR stop and up to 30 sessions. Longer positions can leave fewer slots for new entries."
+    )
+    subset = [r for r in CONSISTENCY if r["Period"] == period]
+    table(subset, ["Rule", "Exit limit", "Return %", "Drawdown %", "Higher slip %"])
+    table(
+        subset, ["Rule", "Exit limit", "Closed", "Positive windows %", "Worst window %"]
+    )
+    st.caption(
+        f"{subset[0]['Windows']:,} overlapping windows of 63 sessions. Each measures the change in account value, including open positions. The windows share data and are not independent trials."
+    )
+    st.write(
+        "A wider stop reduced drawdown in both samples. Neither wider-stop rule was profitable in the recent sample. The 10-session pullback gain also disappeared with higher slippage."
+    )
+    export(CONSISTENCY, "swing_consistency.csv")
 
 
 def option_history():
@@ -200,6 +216,72 @@ def cash_forward(accounts):
         export(b["daily"], "daily_" + rule.replace(" ", "_") + ".csv")
 
 
+def trial_view(trial):
+    st.subheader("Cash consistency test")
+    st.write(
+        "Each rule starts fresh with ₹5 lakh on the same date. The original accounts below keep their earlier history."
+    )
+    st.caption(
+        "10 sessions uses a 1.5 ATR stop. 30 sessions uses 3 ATR. Each targets twice planned risk and keeps the same rupee risk limits."
+    )
+    if trial.get("error"):
+        st.warning(trial["error"])
+    if not trial.get("10 sessions"):
+        st.info(
+            "The first successful 4.4 close starts this comparison. No earlier signals are added."
+        )
+        return
+    accounts = [
+        (rule, limit, trial[limit][rule])
+        for rule in RULES
+        for limit in ("10 sessions", "30 sessions")
+    ]
+    sample = accounts[0][2]["daily"]
+    st.caption(
+        f"{sample[0]['date']} to {sample[-1]['date']} · {len(sample)} sessions · {sum(x['missed'] for x in sample)} missed reviews"
+    )
+    rows = [
+        {"Rule": r, "Exit limit": label, **consistency(b)} for r, label, b in accounts
+    ]
+    table(rows, ["Rule", "Exit limit", "Return %", "Drawdown %", "Closed"])
+    if len(sample) >= 63:
+        table(
+            rows,
+            ["Rule", "Exit limit", "Windows", "Positive windows %", "Worst window %"],
+        )
+        st.caption(
+            "Overlapping 63-session changes in account value. A flat window does not count as profitable."
+        )
+    else:
+        st.caption(
+            f"{63-len(sample)} more recorded sessions until the first 63-session return. A short run cannot establish consistency."
+        )
+    with st.expander("Compare account paths and export"):
+        full = [
+            dict(x, Rule=r, Limit=label) for r, label, b in accounts for x in b["daily"]
+        ]
+        if len(sample) > 1:
+            chart = pd.DataFrame(
+                {
+                    r
+                    + " · "
+                    + label: {
+                        pd.Timestamp(x["date"]): x["nav"] - CAPITAL for x in b["daily"]
+                    }
+                    for r, label, b in accounts
+                }
+            )
+            st.line_chart(chart, y_label="P&L (₹)", height=245)
+        export(full, "cash_study_daily.csv")
+        exits = [
+            dict(x, Rule=r, Limit=label)
+            for r, label, b in accounts
+            for x in b["closed"]
+        ]
+        if exits:
+            export(exits, "cash_study_exits.csv")
+
+
 def option_forward(book):
     st.subheader("Matched paper entries")
     if book.get("error"):
@@ -280,6 +362,7 @@ def render(doc):
     forward, replay = st.tabs(["Paper tracking", "Historical replay"])
     with forward:
         if cash:
+            trial_view(doc.get("swing_trial") or {})
             cash_forward(doc.get("swings") or {})
         else:
             option_forward(doc.get("options") or {})

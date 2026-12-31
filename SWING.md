@@ -48,3 +48,19 @@ The replay uses 495 [NSE derivatives daily reports](https://www.nseindia.com/all
 No historical ban list was verified. Archived corporate event dates may be incomplete or revised. All rows with ambiguous contract keys were discarded in 19 historical reports. Two filled entries with an unresolved subsequent quote were excluded from all three outcomes. The affected stock stayed reserved until its original three-session window ended. The active scanner keeps its stricter requirement for unambiguous files and contracts.
 
 Daily data cannot establish an intraday fill sequence. The main model counts ambiguous stops first. A separate favourable ordering test prioritises targets and permits lows before a trigger if subsequent prices allow it. It leaves the list of entries unchanged even if the alternative would need overlapping positions. One extra swing path could not be reconstructed. Both overnight rules still lose money on this sensitivity. This is a diagnostic of price uncertainty, with no claim of execution quality or guaranteed profits.
+
+
+## Same-start consistency study in version 4.4
+
+The first successful **new** closing report starts four additional cash simulations from ₹5 lakh each. These never reset or change the existing accounts. Each entry rule uses both the original 1.5 ATR stop for up to ten sessions and a wider 3 ATR stop for up to 30 sessions. The target remains twice planned risk after costs. The rupee risk, entry and capital limits are unchanged. Fewer slots may be free on later dates. The controls start alongside the new variants so the dates match. A validation failure pauses all four together.
+
+Each overlapping 63-session window compares marked account values at its endpoints. A positive window means a gain after model costs. Flat periods count in the denominator. Shared dates make these observations dependent. Review returns, drawdowns and the worst window alongside the frequency of gains. The original accounts and the option tracker continue independently.
+
+| Period | Wider stop | Total return | Max drawdown | Higher slippage | Positive windows | Worst window |
+|---|---|---:|---:|---:|---:|---:|
+| 2013–23 | Rank only | +23.79% | −10.79% | +15.89% | 53.3% | −5.20% |
+| 2013–23 | Pullback | +26.21% | −11.08% | +19.69% | 55.2% | −4.47% |
+| 2024–26 | Rank only | −0.05% | −4.78% | −1.57% | 46.8% | −3.63% |
+| 2024–26 | Pullback | −2.71% | −7.51% | −6.45% | 33.8% | −4.01% |
+
+The same price archive and calendar were reused. Wider-stop replays charged the missing Satyam holding at zero and retained quoted prices across distribution gaps. Crediting selected entitlements can change totals. Both recent wider-stop results are negative on a price-only basis. The study is exploratory and promotion is manual. Daily option-candle comparisons stay separate from the browser's FYERS journal.

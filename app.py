@@ -22,6 +22,7 @@ def pct(x):
 def unlock():
     if not saved_scan.FILE.exists():
         fyers_view.disconnect()
+        st.session_state.pop("paper_vault", None)
         st.session_state.pop("unlocked_scan", None)
         st.info("Waiting for the first encrypted After close report.")
         return
@@ -29,6 +30,7 @@ def unlock():
     version = sha256(blob).hexdigest()
     if st.session_state.get("unlocked_scan", (None,))[0] != version:
         fyers_view.disconnect()
+        st.session_state.pop("paper_vault", None)
         st.session_state.pop("unlocked_scan", None)
         with st.form("open_scan", clear_on_submit=True):
             key = st.text_input(
@@ -45,10 +47,13 @@ def unlock():
         except Exception:
             st.error("Unable to open the saved report. Check the report password.")
             return
+        from services.live_paper import Vault
+        st.session_state["paper_vault"] = Vault(key)
         st.session_state["unlocked_scan"] = (version, doc)
         st.rerun()
     if st.sidebar.button("Lock report"):
         fyers_view.disconnect()
+        st.session_state.pop("paper_vault", None)
         del st.session_state["unlocked_scan"]
         st.rerun()
     return st.session_state["unlocked_scan"][1]
@@ -337,7 +342,7 @@ def main():
     st.sidebar.header("Stock Intelligence")
     page = st.sidebar.radio("Workspace", PAGES)
     st.sidebar.caption(
-        "NSE cash and stock options · Version 4.3\n\nPaper only · Orders disabled"
+        "NSE cash and stock options · Version 4.4\n\nPaper only · Orders disabled"
     )
     st.title(page)
     if page != PAGES[4]:
