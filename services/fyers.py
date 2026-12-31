@@ -141,6 +141,25 @@ def depth(credentials, contract):
     )
 
 
+class CheckTooSoon(Exception):
+    pass
+
+
+def check_once(rotation, credentials, instrument):
+    """Manual checks share the broker pause but never change the watchlist queue."""
+    if rotation.paused:
+        raise LimitReached()
+    now = monotonic()
+    if now < getattr(rotation, "next_manual", 0):
+        raise CheckTooSoon()
+    rotation.next_manual = now + 5
+    try:
+        return depth(credentials, instrument)
+    except LimitReached:
+        rotation.paused = True
+        raise
+
+
 class Rotation:
     """Only keep quotes in the signed-in Streamlit session. One depth call per tick."""
 
@@ -149,9 +168,6 @@ class Rotation:
         self.quotes = {}
         self.checked = {}
         self.paused = False
-
-    def available(self):
-        return not self.paused and monotonic() >= self.next_call
 
     def poll(self, credentials, selected):
         now = monotonic()

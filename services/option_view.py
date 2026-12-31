@@ -312,18 +312,27 @@ def quote_choices(master, today):
 
 
 def quote_check(now, keys):
-    if not st.toggle("Test FYERS quotes"):
-        return
     st.caption(
-        "Choose a stock option to check once. This does not create a signal or a paper trade."
+        "Check the SBIN share price on NSE once. This creates no signal or paper trade."
     )
+    if st.button("Test FYERS quotes", type="primary", width="stretch", key="fy_test"):
+        snapshot(keys, ("NSE:SBIN-EQ", None), "SBIN · NSE share")
+
+    st.markdown("**Check a stock option**")
     try:
-        groups = quote_choices(instruments("FYERS", now.date()), now.date())
+        with st.spinner("Loading NSE stock options…"):
+            groups = quote_choices(instruments("FYERS", now.date()), now.date())
     except Exception:
-        st.warning("The public FYERS contract list is unavailable. Try again later.")
+        st.warning(
+            "The FYERS option list is unavailable. You can still test the SBIN quote above."
+        )
+        # Clicking retries the uncached directory request on the next script run.
+        st.button("Retry contract list")
         return
     if not groups:
-        st.warning("No unexpired stock options found in the FYERS directory.")
+        st.warning(
+            "No unexpired stock options found. You can still test the SBIN quote above."
+        )
         return
     stock = st.selectbox(
         "NSE stock", sorted(groups), index=None, placeholder="Type a stock symbol"
@@ -346,20 +355,20 @@ def quote_check(now, keys):
         return
     strike, side = labels[choice]
     instrument = contracts[(expiry, strike, side)]
+    if st.button("Check option quote", width="stretch", key="fy_option"):
+        snapshot(keys, instrument, f"{stock} · {expiry} · ₹{strike:g} {side}")
+
+
+def snapshot(keys, instrument, label):
     rotation = st.session_state["fy_rotation"]
-    if rotation.paused:
-        limit_message(rotation)
-        return
-    if not st.button("Check FYERS quote", type="primary"):
-        return
     try:
-        if not rotation.available():
-            st.info("Wait five seconds between requests, then check again.")
-            return
-        quote = rotation.poll(keys, {"probe": instrument})["probe"]
-    except fyers.LimitReached:
-        limit_message(rotation)
+        with st.spinner("Checking FYERS…"):
+            quote = fyers.check_once(rotation, keys, instrument)
+    except fyers.CheckTooSoon:
+        st.info("Wait five seconds between manual checks, then tap again.")
         return
+    except fyers.LimitReached:
+        st.rerun()
     except PermissionError:
         session_rejected()
         return
@@ -370,11 +379,11 @@ def quote_check(now, keys):
     values = oq.trade_values(quote)
     if not values or values[0] > checked:
         st.warning(
-            "No usable trade time and price for this contract. Try an actively traded option."
+            "FYERS returned no usable trade time and price. Try again or choose another instrument."
         )
         return
     stamp, ltp, *_ = values
-    st.write(f"**{stock} · {expiry} · ₹{strike:g} {side}**")
+    st.write(f"**{label}**")
     st.write(f"Last trade ₹{ltp:,.2f} · {stamp:%d %b %Y, %H:%M:%S} IST")
     st.caption(f"One-time check at {checked:%H:%M:%S} IST. Tap again for a new price.")
     if not oq.active(checked):
@@ -413,24 +422,33 @@ def live(book):
     ready = book.get("due") and not book.get("error")
     if provider == "FYERS" and all(keys):
         st.write("**FYERS signed in** · Market data only")
+        now = datetime.now(IST)
+        rotation = st.session_state["fy_rotation"]
+        with st.container(border=True):
+            if rotation.paused:
+                limit_message(rotation)
+            else:
+                quote_check(now, keys)
         if st.button("Disconnect FYERS"):
             fyers_view.disconnect()
             st.rerun()
-        now = datetime.now(IST)
+        if rotation.paused:
+            return
         has_contracts = book.get("plan") or any(
             "net" not in p["Swing"] for p in book.get("pairs", [])
         )
         if ready and book["due"] == now.date().isoformat() and has_contracts:
             fyers_monitor(book)
-        else:
-            if ready:
-                st.caption(
-                    f"Watchlist date {book['due']} · No automatic checks for this session."
-                )
-            quote_check(now, keys)
+        elif ready:
+            st.caption(
+                f"Watchlist date {book['due']} · No automatic checks for this session."
+            )
     elif provider == "FYERS" and all(fyers_view.config()):
         if notice := st.session_state.pop("fy_notice", None):
             st.warning(notice)
+        st.caption(
+            "Sign in to see the Test FYERS quotes button and stock option selector."
+        )
         fyers_view.sign_in(book)
     elif provider in ("Dhan", "Zerodha") and all(keys):
         st.caption(f"{provider} configured · Session status depends on current quotes")

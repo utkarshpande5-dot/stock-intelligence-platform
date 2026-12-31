@@ -337,7 +337,7 @@ def main():
     st.sidebar.header("Stock Intelligence")
     page = st.sidebar.radio("Workspace", PAGES)
     st.sidebar.caption(
-        "NSE cash and stock options · Version 4.2.1\n\nPaper only · Orders disabled"
+        "NSE cash and stock options · Version 4.2.2\n\nPaper only · Orders disabled"
     )
     st.title(page)
     if page != PAGES[4]:
@@ -348,6 +348,8 @@ def main():
         )
     doc = unlock()
     if doc is None:
+        if page == PAGES[4]:
+            st.caption("Open the report and sign in to see the Test FYERS quotes button.")
         return
     if page == PAGES[4]:
         from services.option_view import render

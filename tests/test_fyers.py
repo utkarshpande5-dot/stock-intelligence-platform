@@ -209,6 +209,17 @@ class FyersTests(TestCase):
             self.assertEqual(post.call_count, 1)
             self.assertEqual(get.call_count, 1)
             self.assertTrue(any("Triggered" in m.value for m in app.markdown))
+            self.assertFalse(app.toggle)
+            self.assertEqual(app.button(key="fy_test").label, "Test FYERS quotes")
+            self.assertIn("NSE stock", [x.label for x in app.selectbox])
+            get.return_value.json.return_value["d"]["NSE:SBIN-EQ"] = DATA
+            app.button(key="fy_test").click().run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any("SBIN · NSE share" in m.value for m in app.markdown))
+            self.assertTrue(any("Triggered" in m.value for m in app.markdown))
+            self.assertEqual(
+                set(app.session_state["fy_rotation"].checked), {INSTRUMENT}
+            )
             self.assertNotIn(KEYS[1], str(app.main))
             self.assertNotIn("only-a-mock-code", str(app.main))
             app.sidebar.button[0].click().run()
@@ -240,29 +251,48 @@ class FyersTests(TestCase):
             saved_scan.FILE.write_bytes(original)
             app = AppTest.from_file(str(root / "app.py"), default_timeout=30).run()
             app.sidebar.radio[0].set_value("F&O scanner").run()
-            self.assertFalse(app.toggle)
+            self.assertNotIn("fy_test", [b.key for b in app.button])
             app.text_input[0].set_value(pwd)
             app.button[0].click().run()
-            self.assertFalse(app.toggle)
+            self.assertNotIn("fy_test", [b.key for b in app.button])
+            self.assertFalse(master.called or get.called)
             app.session_state["fy_auth"] = (*KEYS, f.expiry(NOW))
             app.session_state["fy_rotation"] = f.Rotation()
             app.run()
             self.assertFalse(app.exception)
-            self.assertFalse(master.called)
-            self.assertEqual(app.toggle[0].label, "Test FYERS quotes")
-            app.toggle[0].set_value(True).run()
+            self.assertFalse(app.toggle)
+            self.assertTrue(master.called)
+            self.assertEqual(app.selectbox[0].label, "NSE stock")
+            self.assertEqual(app.button(key="fy_test").label, "Test FYERS quotes")
+            self.assertFalse(get.called)
+            master.side_effect = ValueError("directory failed")
+            get.return_value.json.return_value["d"]["NSE:SBIN-EQ"] = DATA
+            app.button(key="fy_test").click().run()
+            self.assertFalse(app.exception)
+            self.assertEqual(get.call_count, 1)
+            self.assertEqual(get.call_args.kwargs["params"]["symbol"], "NSE:SBIN-EQ")
+            self.assertTrue(any("quote verified" in m.value for m in app.success))
+            self.assertTrue(any("option list" in m.value for m in app.warning))
+            self.assertFalse(app.session_state["fy_rotation"].checked)
+            self.assertFalse(app.selectbox)
+            master.side_effect = None
+            get.reset_mock()
+            timer.return_value += 6
+            next(
+                b for b in app.button if b.label == "Retry contract list"
+            ).click().run()
+            self.assertFalse(app.exception)
             app.selectbox[0].set_value("TEST").run()
             app.selectbox[2].set_value("₹100 CE").run()
             self.assertFalse(get.called)
 
             def check():
-                next(
-                    b for b in app.button if b.label == "Check FYERS quote"
-                ).click().run()
+                app.button(key="fy_option").click().run()
                 self.assertFalse(app.exception)
 
             check()
             self.assertEqual(get.call_count, 1)
+            self.assertEqual(get.call_args.kwargs["params"]["symbol"], INSTRUMENT[0])
             self.assertTrue(any("quote verified" in x.value for x in app.success))
             self.assertTrue(any("₹10.50" in x.value for x in app.markdown))
             self.assertNotIn("Triggered", str(app.main))
@@ -278,9 +308,35 @@ class FyersTests(TestCase):
             check()
             self.assertNotIn("fy_auth", app.session_state)
             self.assertNotIn("fy_rotation", app.session_state)
-            self.assertFalse(app.toggle)
+            self.assertNotIn("fy_test", [b.key for b in app.button])
             self.assertEqual(saved_scan.FILE.read_bytes(), original)
             self.assertEqual(app.session_state["unlocked_scan"][1], doc)
+
+    def test_manual_quote_respects_shared_pause_and_does_not_change_automatic_queue(
+        self,
+    ):
+        rot = f.Rotation()
+        with patch.object(f, "depth", return_value=DATA) as get, patch.object(
+            f, "monotonic"
+        ) as timer:
+            timer.return_value = 100
+            rot.poll(KEYS, {"789": INSTRUMENT})
+            stock = ("NSE:SBIN-EQ", None)
+            self.assertEqual(f.check_once(rot, KEYS, stock), DATA)
+            with self.assertRaises(f.CheckTooSoon):
+                f.check_once(rot, KEYS, stock)
+            self.assertEqual(rot.quotes, {INSTRUMENT: DATA})
+            self.assertEqual(rot.checked, {INSTRUMENT: 100})
+            timer.return_value += 5
+            get.side_effect = f.LimitReached
+            with self.assertRaises(f.LimitReached):
+                f.check_once(rot, KEYS, stock)
+            self.assertTrue(rot.paused)
+            with self.assertRaises(f.LimitReached):
+                rot.poll(KEYS, {"789": INSTRUMENT})
+            with self.assertRaises(f.LimitReached):
+                f.check_once(rot, KEYS, stock)
+            self.assertEqual(get.call_count, 3)
 
     def test_fyers_choices_filter_expired_and_ambiguous_contracts(self):
         master = q.directory("FYERS", MASTER)

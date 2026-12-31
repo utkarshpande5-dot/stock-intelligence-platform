@@ -1,4 +1,4 @@
-# Stock Intelligence Terminal 4.2.1
+# Stock Intelligence Terminal 4.2.2
 
 A private Streamlit dashboard for three independent NSE cash-equity paper portfolios and a separate stock options paper test. The encrypted After close report works without a broker. The [FYERS setup guide](OPTIONS.md) explains how to enable private stock option quotes from your phone. All live feeds are off until configured. The app cannot place orders.
 
