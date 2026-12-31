@@ -248,7 +248,26 @@ def settle_day(book, day, chain):
     for pair in book["pairs"]:
         swing = pair["Swing"]
         if "net" not in swing:
-            settle(swing, quote(pair), day)
+            bar = quote(pair)
+            # Independent comparison only. Never modify the existing swing exit,
+            # daily ledger, remaining slots or FYERS levels.
+            if (
+                pair.get("early_test")
+                and swing["held"] == 1
+                and swing["mark"] < swing["entry"]
+            ):
+                fill = down(bar.open * (1 - SLIP))
+                result = pnl(swing["entry"], fill, swing["lot"])
+                pair["early_exit"] = dict(
+                    **result,
+                    exit=fill,
+                    end=stamp,
+                    reason="Weak first close",
+                    held=2,
+                    entry=swing["entry"],
+                    close_friction=0.0,
+                )
+            settle(swing, bar, day)
     filled = 0
     for p in book["plan"]:
         if p["due"] != stamp:
@@ -258,7 +277,7 @@ def settle_day(book, day, chain):
         if entry is None:
             book["skipped"].append(dict(**p, reason=reason))
             continue
-        pair = dict(p, ban=book["ban"])
+        pair = dict(p, ban=book["ban"], early_test=True)
         for style in STYLES:
             leg = dict(
                 entry=entry, lot=p["lot"], held=0, **levels(entry, p["lot"], style)
@@ -334,3 +353,36 @@ def comparison(book):
             }
         )
     return result
+
+
+def matched_swings(book):
+    """Each output row contains three resolved outcomes from one new fill."""
+    rows = []
+    for p in book.get("pairs", []):
+        if not p.get("early_test") or any("net" not in p[k] for k in STYLES):
+            continue
+        day = p["Intraday"]
+        swing = p["Swing"]
+        early = p.get("early_exit", swing)
+        rows.append(
+            {
+                "Entry date": p["due"],
+                "Stock": p["symbol"],
+                "Expiry": p["expiry"],
+                "Strike": p["strike"],
+                "Type": p["kind"],
+                "Lot": p["lot"],
+                "Fill ₹": swing["entry"],
+                "Intraday ₹": day["net"],
+                "Swing ₹": swing["net"],
+                "Early rule ₹": early["net"],
+                "Early close used": "early_exit" in p,
+                "Swing exit": swing["end"],
+                "Early rule exit": early["end"],
+                "Swing reason": swing["reason"],
+                "Early rule reason": early["reason"],
+                "Unclear path": bool(day.get("ambiguous") or swing.get("ambiguous")),
+                "Ban list": p.get("ban", "Unverified"),
+            }
+        )
+    return rows

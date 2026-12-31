@@ -70,6 +70,16 @@ def build(previous, d, feed):
         )
     except Exception:
         options["error"] = "Option accounting paused. Previous results retained."
+    try:
+        from services.swing import update_cash
+
+        swings = update_cash(previous.get("swings"), d, history, events, index, ranked)
+    except Exception:
+        swings = dict(previous.get("swings") or {})
+        swings["error"] = (
+            "The cash swing comparison is paused. Check session prices and share events. "
+            "Earlier records have been retained."
+        )
     history = list(previous.get("lab_history", []))
     try:
         from services.lab import research
@@ -96,6 +106,7 @@ def build(previous, d, feed):
         session=d.isoformat(),
         books=books,
         options=options,
+        swings=swings,
         tri=tri,
         lab=lab,
         lab_history=history[-60:],

@@ -8,7 +8,7 @@ import streamlit as st
 from services import saved_scan, fyers_view
 from services.portfolio import BOOKS, CAPITAL, following, upcoming, statistics
 
-PAGES = ("Portfolios", "Performance", "Trade history", "AI strategy lab", "F&O scanner")
+PAGES = ("Portfolios", "Performance", "Trade history", "AI strategy lab", "F&O scanner", "Swing research")
 
 
 def rupee(x):
@@ -337,7 +337,7 @@ def main():
     st.sidebar.header("Stock Intelligence")
     page = st.sidebar.radio("Workspace", PAGES)
     st.sidebar.caption(
-        "NSE cash and stock options · Version 4.2.2\n\nPaper only · Orders disabled"
+        "NSE cash and stock options · Version 4.3\n\nPaper only · Orders disabled"
     )
     st.title(page)
     if page != PAGES[4]:
@@ -353,6 +353,11 @@ def main():
         return
     if page == PAGES[4]:
         from services.option_view import render
+
+        render(doc)
+        return
+    if page == "Swing research":
+        from services.swing_view import render
 
         render(doc)
         return

@@ -8,7 +8,7 @@ from services import saved_scan, portfolio
 
 
 class Dashboard(unittest.TestCase):
-    def test_five_views_and_relock(self):
+    def test_six_views_and_relock(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "latest.scan"
             pwd = "test-passphrase-for-local-tests"
@@ -27,6 +27,7 @@ class Dashboard(unittest.TestCase):
                         "Trade history",
                         "AI strategy lab",
                         "F&O scanner",
+                        "Swing research",
                     ],
                 )
                 app.text_input[0].set_value(pwd)
