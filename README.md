@@ -23,6 +23,8 @@ The previous scanner pages, study menus, sample lists, screeners, provider-speci
 
 ## Daily operation
 
+After saving a new encrypted report, the workflow checks the dates and status of the cash portfolios, stock options, swing studies, Smart Money cash test and AI research. Look for **Screener components incomplete** in the run warnings even when the workflow succeeds. It lists the affected studies without printing their results. A current report with no signals is healthy. This check cannot see the live FYERS journal on your device.
+
 Open the app with the existing report password. Keep the repository secret SCAN_PASSWORD unchanged. Never use a broker password. The weekday workflow is scheduled for 17:37 India time. If triggering manually, use the default settings on main after market close. A repeat of a saved session does nothing. There is no small-list mode.
 
 GitHub updates only data/latest.scan. The app checks for a new encrypted file when it reruns and prompts for the report password again. A failed update leaves the prior file intact. Check the saved session before reviewing results. Review decisions can only be created on the day they are observed. At the next run the engine applies the opening print to the previously saved decision. It can catch up valuations and settle existing plans after a missed session. It records missed normal reviews and does not recreate them with hindsight. During an outage there is no new drawdown order. The next available live close checks the brake.

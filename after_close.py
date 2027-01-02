@@ -144,6 +144,66 @@ def build(previous, d, feed):
     )
 
 
+def component_warnings(report, day):
+    """Return only fixed diagnostic labels. A valid empty plan is healthy."""
+    from services.portfolio import BOOKS
+    from services.swing import RULES, SMC
+
+    stamp = day.isoformat()
+
+    def current(account):
+        daily = account.get("daily")
+        return bool(daily) and daily[-1].get("date") == stamp
+
+    def updated(group, rules):
+        return "error" not in group and all(
+            group.get(rule, {}).get("through") == stamp and current(group[rule])
+            for rule in rules
+        )
+
+    issues = []
+    books = report.get("books", {})
+    if report.get("session") != stamp or not all(
+        current(books.get(name, {})) for name in BOOKS
+    ):
+        issues.append("cash portfolios")
+    options = report.get("options", {})
+    if (
+        "error" in options
+        or options.get("through") != stamp
+        or not current(options)
+        or options.get("due") != following(day).isoformat()
+    ):
+        issues.append("stock options")
+    if not updated(report.get("swings", {}), RULES):
+        issues.append("cash swings")
+    trial = report.get("swing_trial", {})
+    if "error" in trial or not all(
+        updated(trial.get(limit, {}), RULES) for limit in ("10 sessions", "30 sessions")
+    ):
+        issues.append("swing comparison")
+    if not updated(report.get("smc", {}), (SMC,)):
+        issues.append("Smart Money cash")
+    lab = report.get("lab", {})
+    if "error" in lab or lab.get("test_end") != stamp:
+        issues.append("AI research")
+    return issues
+
+
+def log_health(report, day):
+    # The public log must never interpolate provider messages or report values.
+    # Diagnostics are independent of the transaction that saved the accounts.
+    try:
+        issues = component_warnings(report, day)
+    except Exception:
+        print("::warning::Screener health check unavailable")
+        return
+    if issues:
+        print("::warning::Screener components incomplete - " + ", ".join(issues))
+    else:
+        print("Screener components current.")
+
+
 def run(now, password, path=saved_scan.FILE, feed=None):
     d = now.date()
     if d <= CUTOFF or d.year > 2027:
@@ -161,7 +221,10 @@ def run(now, password, path=saved_scan.FILE, feed=None):
     if os.getenv("GITHUB_ACTIONS") == "true" and final.date() != d:
         raise ValueError("Late decision")
     report["saved"] = final.strftime("%d %b %Y · %H:%M IST")
-    return saved_scan.publish(report, password, path)
+    published = saved_scan.publish(report, password, path)
+    if published:
+        log_health(report, d)
+    return published
 
 
 if __name__ == "__main__":
