@@ -18,7 +18,15 @@ Compare the two cash simulations on the same calendar, including daily marked eq
 
 ## Reading the screen
 
-Open **Swing research** with the usual report password. Choose **Cash stocks**, **Stock options** or **Smart Money**. **Paper tracking** starts with the first successful update that supports this study. **Historical replay** contains fixed research results and is available with older unlocked reports. The option arm joins only new fills. If a cash update is missed, the next update settles previously recorded decisions without reconstructing missed signals. A missing holding price or an unresolved change in share units pauses the cash comparison and preserves the saved accounts.
+Open **Swing research** with the usual report password. Choose **Cash stocks**, **Stock options**, **Smart Money** or **Forward comparison**. **Paper tracking** starts with the first successful update that supports this study. **Historical replay** contains fixed research results and is available with older unlocked reports. The option arm joins only new fills. If a cash update is missed, the next update settles previously recorded decisions without reconstructing missed signals. A missing holding price or an unresolved change in share units pauses the cash comparison and preserves the saved accounts.
+
+### Forward comparison
+
+Compare Rank only, Pullback and SMC reversal on the same NSE dates using their original ten-session cash accounts. Shared history starts at the latest of the three first closes. The 21- and 63-session views need 22 and 64 consecutive closing values respectively. All periods end at the saved report date. A paused account, stale update or missing valuation in the period blocks the comparison. A single shared close cannot establish a return.
+
+Return uses each account’s own starting value. Drawdown measures its worst decline from a closing peak within that period. Both include positions carried in, open holdings at the last close and trading costs already charged. Exits and skipped entries count after the starting close through the final close. Missed reviews count from the starting close through the preceding session because decisions take effect at the next open. Missing opening prints are part of the skipped total. Gaps in decisions remain visible even if every position has a closing value.
+
+These figures describe forward paper decisions. The accounts can hold different stocks and have different starting balances. The view never resets them, reconstructs signals or uses historical replays and browser quotes.
 
 ### Cash evidence
 

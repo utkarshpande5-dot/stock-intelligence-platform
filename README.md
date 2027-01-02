@@ -17,6 +17,7 @@ The previous scanner pages, study menus, sample lists, screeners, provider-speci
 
 ## Smart Money paper studies
 
+- **Swing research → Forward comparison** compares the three ten-session cash rules over shared dates after costs. It shows missed reviews and skipped entries, and withholds returns if a closing value is missing.
 - **Swing research → Smart Money** shows the daily cash test and replay beside the earlier rules. Its account starts with the first new successful 4.5 close.
 - **F&O scanner → Smart Money · 5-minute F&O** runs while the signed-in FYERS tab is active. The scanner checks the stock first. Only a confirmed Strong Low reversal can open a simulated call. Only a confirmed Strong High reversal can open a simulated put. Open the report again after close on the same device to settle timed exits.
 - The Python adaptation of [Smart Money Concepts © LuxAlgo](https://www.luxalgo.com/library/indicator/smart-money-concepts-smc/) in [services/smc.py](services/smc.py) is distributed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). It implements internal breaks and strong swing levels for noncommercial research. The paper entry, sizing and exit rules are specific to this project.

@@ -6,6 +6,7 @@ import streamlit as st
 from services.options import matched_swings
 from services.swing import RULES, SMC, CAPITAL, drawdown, size, consistency
 from services.swing_history import CASH, ANNUAL, OPTIONS, CONSISTENCY, SMC_REPLAY
+from services.swing_report import compare_cash
 
 
 def table(data, cols=None):
@@ -410,11 +411,56 @@ def smc_view(doc):
         export(SMC_REPLAY + CASH, "smart_money_cash.csv")
 
 
+def forward_comparison(doc):
+    st.subheader("Forward comparison · NSE cash")
+    st.caption(
+        "Only saved paper accounts with the ten-session exit. Smart Money uses the daily cash rule. Historical replays and FYERS trades are separate."
+    )
+    periods = {"Shared history": None, "Last 21 sessions": 21, "Last 63 sessions": 63}
+    span = periods[st.selectbox("Comparison period", list(periods))]
+    report = compare_cash(doc, span)
+    days = report["days"]
+    if not report["results"]:
+        table(report["coverage"])
+        if any(r["Status"] not in ("Current", "Waiting") for r in report["coverage"]):
+            st.warning(
+                "Comparison paused. All three rules need a valid value for every close in the period through the saved report date."
+            )
+        elif not days:
+            st.info("Waiting for all three cash accounts to start. No earlier signals are added.")
+        else:
+            needed = (span or 1) + 1 - len(days)
+            st.info(f"Additional shared closes needed for this period · {needed}")
+        return
+
+    st.write(f"**{days[0]} to {days[-1]}** · {len(days) - 1} sessions")
+    st.caption(
+        "Each return starts at that rule’s first closing value in this period. Drawdown starts from the same date. Both include open holdings, estimated fees and 0.10% slippage per side."
+    )
+    table(report["results"])
+    st.caption(
+        "Exits count trades closed after the starting close. Holdings carried into the period can affect results. A short run cannot establish consistency."
+    )
+    st.markdown("**Decision coverage**")
+    if any(r["Missed reviews"] or r["Missing open"] for r in report["checks"]):
+        st.warning(
+            "Some decisions or opening prices were missing. These returns keep the recorded gaps. No replacement trades were added."
+        )
+    table(report["checks"])
+    st.caption(
+        "Reviews run from the starting close to the session before the final close. A review with no signal counts as complete. Missing open is the subset of skipped entries without an opening price."
+    )
+
+
 def render(doc):
     st.caption(f"Saved report · {doc['session']} · Research only · No orders")
     market = st.radio(
-        "Market", ["Cash stocks", "Stock options", "Smart Money"], horizontal=True
+        "Study", ["Cash stocks", "Stock options", "Smart Money", "Forward comparison"],
+        horizontal=True,
     )
+    if market == "Forward comparison":
+        forward_comparison(doc)
+        return
     if market == "Smart Money":
         smc_view(doc)
         return
